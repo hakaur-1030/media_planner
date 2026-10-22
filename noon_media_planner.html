@@ -2953,10 +2953,10 @@ function openPlanSummary(mode='detailed'){
   const reachPct=onDeckPot?Math.round(m.reachSpend/onDeckPot*100):0;
 
   const isExec=mode==='executive';
-  const NCOL=isExec?12:20;
+  const NCOL=isExec?12:19;
   const tableHead=isExec
     ? `<tr><th>From</th><th>To</th><th>Asset / Slot</th><th>Page</th><th>Dimension</th><th>Marketplace</th><th>Country</th><th>Buy Type</th><th>Net Rate</th><th>Est. views</th><th>Gross Cost</th><th>Net Cost</th></tr>`
-    : `<tr><th>From</th><th>To</th><th>Country</th><th>Marketplace</th><th>Page</th><th>Zone</th><th>Dimension</th><th>Asset / Slot</th><th>Days</th><th>Buy type</th><th>Rate</th><th>Gross Rate</th><th>Net Rate</th><th>Est. views</th><th>Gross $</th><th>Net $</th><th>Net ${currencySymbol(cur).trim()}</th><th>Phase</th><th>Brand</th><th>Note</th></tr>`;
+    : `<tr><th>From</th><th>To</th><th>Country</th><th>Marketplace</th><th>Page</th><th>Dimension</th><th>Asset / Slot</th><th>Days</th><th>Buy type</th><th>Rate</th><th>Gross Rate</th><th>Net Rate</th><th>Est. views</th><th>Gross $</th><th>Net $</th><th>Net ${currencySymbol(cur).trim()}</th><th>Phase</th><th>Brand</th><th>Note</th></tr>`;
 
   const rowCells=row=>{
     const off=String(row.buyType||'').toUpperCase()==='OFF-DECK';
@@ -2978,7 +2978,6 @@ function openPlanSummary(mode='detailed'){
     <td>${displayCountryCode(row.country)}</td>
     <td>${(row.marketplace||'').toUpperCase()}</td>
     <td>${row.page||''}</td>
-    <td>${row.zone||''}</td>
     <td>${row.dimension||''}</td>
     <td>${displaySlotName(row)}<div class="slotcode">${row.slot_code||''}</div></td>
     <td class="c">${row.days||0}</td>
@@ -3008,7 +3007,7 @@ function openPlanSummary(mode='detailed'){
     const vt=v?views10(v):'-';
     return isExec
       ? `<tr class="${cls}"><td colspan="9">${label}</td><td class="n">${vt}</td><td class="n">${money2(g,'USD')}</td><td class="n">${money2(n,'USD')}</td></tr>`
-      : `<tr class="${cls}"><td colspan="13">${label}</td><td class="n">${vt}</td><td class="n">${money2(g,'USD')}</td><td class="n">${money2(n,'USD')}</td><td class="n">${money2(n*fxRate(cur),cur)}</td><td colspan="3"></td></tr>`;
+      : `<tr class="${cls}"><td colspan="12">${label}</td><td class="n">${vt}</td><td class="n">${money2(g,'USD')}</td><td class="n">${money2(n,'USD')}</td><td class="n">${money2(n*fxRate(cur),cur)}</td><td colspan="3"></td></tr>`;
   };
 
   // Phase accent / background-wash pairs, cycled so any number of phases works.
@@ -3225,7 +3224,6 @@ function planExportModel(){
     {label:'Marketplace',type:'text'},
     {label:'Page',type:'text'},
     {label:'Category',type:'text'},
-    {label:'Zone',type:'text'},
     {label:'Dimension',type:'text'},
     {label:'Asset / Slot',type:'text'},
     {label:'Slot code',type:'text'},
@@ -3242,13 +3240,17 @@ function planExportModel(){
     {label:'Note',type:'text'}
   ];
   // Columns that carry money or volume, so subtotal rows know what to sum.
-  const sumCols=[14,15,16,17];
+  // Looked up by label rather than hard-coded: adding or dropping a column
+  // used to silently shift these indices onto the wrong fields.
+  const sumCols=['Est. views','Gross $','Net $','Net '+cur]
+    .map(label=>columns.findIndex(c=>c.label===label))
+    .filter(i=>i>=0);
 
   const cells=r=>{
     const off=String(r.buyType||'').toUpperCase()==='OFF-DECK';
     return [
       r.from||'', r.to||'', displayCountryCode(r.country), (r.marketplace||'').toUpperCase(),
-      r.page||'', r.category||'', r.zone||'', r.dimension||'',
+      r.page||'', r.category||'', r.dimension||'',
       r.asset||'', r.slot_code||'', Number(r.days||0), r.buyType||'',
       off?null:n2(grossRate(r)), off?null:n2(netRate(r)),
       viewsBacked(r)?roundToNearestTen(r.views||0):null,
