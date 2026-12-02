@@ -291,5 +291,27 @@ class CpdBookingWindowTest(unittest.TestCase):
         self.assertNotIn("2026-12-09", dates)
 
 
+    def test_cpt_bookings_take_the_cpd_day(self):
+        # The live booking table is one row per day, labelled "cpt" (never "cpd"): same day-rate buy.
+        repo = object.__new__(BigQueryRepository)
+        repo.settings = SimpleNamespace(booking_table="project.dataset.bookings")
+        repo._table_records_for_window = Mock(return_value=[
+            {"dt": "2026-12-15", "country": "ae", "slot_code": "noon_ae_home_page_hp_hero_banner_2",
+             "pricing_model": "cpt", "booked_views": 486_180},
+            {"dt": "2026-12-16", "country": "ae", "slot_code": "noon_ae_top_fold_1",
+             "pricing_model": "cpm", "booked_views": 500_000},
+        ])
+        req = MediaPlanRequest.model_validate({
+            "brand": "Test", "comcats": ["Mobiles"], "countries": ["ae"],
+            "start_date": date(2026, 12, 10), "end_date": date(2026, 12, 25),
+            "budget": 20_000, "currency": "USD", "objective": "reach",
+        })
+
+        result = repo._fetch_booked_cpd_service_dates(req)
+
+        self.assertEqual(result[("ae", "noon_ae_home_page_hp_hero_banner_2")], {"2026-12-15"})
+        self.assertNotIn(("ae", "noon_ae_top_fold_1"), result)
+
+
 if __name__ == "__main__":
     unittest.main()

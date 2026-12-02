@@ -58,7 +58,8 @@ def campaign_duration_days(start: date, end: date) -> int:
 
 def normalize_pricing_model(value: str | None) -> str:
     raw = (value or "").strip().lower()
-    if raw in {"cpd", "cost per day", "cost_per_day", "day"}:
+    # CPT and CPD are two names for the same per-day buy.
+    if raw in {"cpd", "cpt", "cost per day", "cost_per_day", "day"}:
         return "CPD"
     return "CPM"
 
@@ -69,7 +70,7 @@ def slot_code_key(value: str | None) -> str:
 
 def inferred_slot_pricing_model(slot_code: str | None, slot_name: str | None = None) -> str:
     text = f"{slot_code or ''} {slot_name or ''}".lower()
-    if "cpd" in text or "cost per day" in text or "cost_per_day" in text:
+    if "cpd" in text or "cpt" in text or "cost per day" in text or "cost_per_day" in text:
         return "CPD"
     return "CPM"
 

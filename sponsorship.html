@@ -121,7 +121,7 @@
     <div class="page-head">
       <div>
         <div class="card-hd">3. Added slots</div>
-        <div class="brand-helper" style="margin-top:2px">Each slot starts on the plan dates. Change a slot's dates and its forecast, bookings and available impressions are re-read for those dates.</div>
+        <div class="brand-helper" style="margin-top:2px">Each slot starts on the plan dates. Change a slot's dates and its forecast and availability are re-read for those dates. A CPD slot is bought by the day: it is either free or booked, and its impressions are the forecast for its days.</div>
       </div>
       <div class="field" style="width:130px"><label>Discount %</label><input id="discountPct" type="number" min="0" max="100" step="0.5" value="0" oninput="setDiscount()"/></div>
     </div>
@@ -277,11 +277,13 @@ async function goSlots(){
       if(!res.ok) throw new Error(data?.detail?.message||data?.detail||'Unable to load availability.');
       S.slots=data.slots;S.days=data.days;S.source=data.source;S.loadedFor=signature;
       // Keep earlier picks only where the slot is still bookable for the new setup.
-      const bookable=new Set(S.slots.filter(s=>s.status==='available').map(s=>s.slot_key));
+      const bookable=new Set(S.slots.filter(openToBook).map(s=>s.slot_key));
       S.picked=new Set([...S.picked].filter(key=>bookable.has(key)));
       // Availability changed with the setup, so earlier impression numbers no longer hold.
       S.alloc.clear();S.dates.clear();S.dateError='';S.capped='';
-      const pages=new Set(S.slots.filter(s=>s.status==='available').map(s=>s.page));
+      // A CPD slot carries no typed number: its impressions are the forecast for the new dates.
+      S.slots.filter(s=>S.picked.has(s.slot_key)&&isCpd(s)&&s.available_views>0).forEach(s=>S.alloc.set(s.slot_key,Math.floor(s.available_views)));
+      const pages=new Set(S.slots.filter(openToBook).map(s=>s.page));
       S.pages=new Set([...S.pages].filter(page=>pages.has(page)));
     }catch(error){
       showWarning(String(error.message||error));
@@ -343,7 +345,7 @@ function pageStats(){
     if(!pageAllowed(slot.page)) continue;
     if(!stats.has(slot.page)) stats.set(slot.page,{page:slot.page,marketplace:slot.marketplace,open:[],closed:[],available:0,forecast:0});
     const entry=stats.get(slot.page);
-    if(slot.status==='available'){entry.open.push(slot);entry.available+=slot.available_views;entry.forecast+=slot.forecast_views;}
+    if(openToBook(slot)){entry.open.push(slot);entry.available+=slot.available_views;entry.forecast+=slot.forecast_views;}
     else entry.closed.push(slot);
   }
   return [...stats.values()];
@@ -351,7 +353,7 @@ function pageStats(){
 function rateText(slot){
   const cpd=slot.cpd_rate?`$${num(slot.cpd_rate)} / day`:'';
   const cpm=slot.cpm_rate?`$${num(slot.cpm_rate)} CPM`:'';
-  const rate=slot.pricing_model==='CPD'?(cpd||cpm):(cpm||cpd);
+  const rate=isCpd(slot)?(cpd||cpm):(cpm||cpd);
   return rate||'<span class="badge b-warn">No rate</span>';
 }
 
@@ -454,7 +456,7 @@ function renderPageBlocks(){
         </div>
       </div>
       <div class="tbl-container"><table class="slot-table">
-        <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Available impressions</th></tr></thead>
+        <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Availability</th></tr></thead>
         <tbody>${slots.map(s=>{
           const on=S.picked.has(s.slot_key);
           const w=win(s);
@@ -462,20 +464,20 @@ function renderPageBlocks(){
           return `<tr class="${on?'picked':''}" data-slot="${escapeHtml(s.slot_key)}" style="cursor:pointer">
             <td><input type="checkbox" ${on?'checked':''} aria-label="Select ${escapeHtml(s.slot_name)}"/></td>
             <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
-            <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+            <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
             <td class="num">${rateText(s)}</td>
             <td class="num">${num(w.forecast)}</td>
-            <td class="num">${num(w.booked)}</td>
-            <td class="num"><strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div></td>
+            <td class="num">${isCpd(s)?'–':num(w.booked)}</td>
+            <td class="num">${isCpd(s)?cpdBadge(w):`<strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div>`}</td>
           </tr>`;
         }).join('')}${closed.map(s=>`<tr class="closed">
             <td><input type="checkbox" disabled aria-label="${escapeHtml(s.slot_name)} cannot be booked"/></td>
             <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
-            <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+            <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
             <td class="num">${rateText(s)}</td>
             <td class="num">${s.forecast_views?num(s.forecast_views):'–'}</td>
-            <td class="num">${s.forecast_views?num(s.booked_views):'–'}</td>
-            <td class="num"><span class="badge b-closed">${s.status==='fully_booked'?'Fully booked':'No forecast'}</span></td>
+            <td class="num">${s.forecast_views&&!isCpd(s)?num(s.booked_views):'–'}</td>
+            <td class="num"><span class="badge b-closed">${s.status!=='fully_booked'?'No forecast':isCpd(s)?'Booked':'Fully booked'}</span></td>
           </tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -484,10 +486,22 @@ function renderPageBlocks(){
 // Every added slot can run on its own dates inside the plan window. A slot on the plan dates
 // uses the figures loaded with the page; a slot on its own dates uses figures read from the
 // inventory source for exactly those dates (stored in S.dates when the dates are changed).
+// CPD is bought by the day, not by the impression: a day with any booking is taken, so a
+// CPD slot is free or booked for its dates and its impressions are simply the forecast.
+// CPT and CPD are two names for the same per-day buy.
+const isCpd=slot=>/^(cpd|cpt)$/i.test(String(slot.pricing_model||'').trim());
+// Partly booked CPD slots can still be added, then moved onto their free days in Added slots.
+const openToBook=slot=>slot.status==='available'||slot.status==='partly_booked';
+function cpdBadge(w){
+  if(!w.bookedDays) return '<span class="badge b-cpd">Available</span>';
+  const dates=w.bookedDates.slice(0,4).map(d=>d.slice(5)).join(', ')+(w.bookedDates.length>4?` +${w.bookedDates.length-4} more`:'');
+  return `<span class="badge b-warn">Booked ${w.bookedDays} of ${w.days} day${w.days===1?'':'s'}</span><div class="slot-meta">${escapeHtml(dates)}</div>`;
+}
 function win(slot){
   if(slot.manual) return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,forecast:0,booked:0,available:0};
   return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,
-    forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views)};
+    forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views),
+    bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[]};
 }
 async function loadSlotWindow(slot,from,to){
   const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -497,13 +511,14 @@ async function loadSlotWindow(slot,from,to){
   const live=data.slots[0];
   if(!live) throw new Error('no availability came back for it');
   return {from,to,days:data.days,forecast:live.forecast_views,booked:live.booked_views,
-    available:live.status==='available'?Math.floor(live.available_views):0};
+    available:live.status==='available'?Math.floor(live.available_views):0,
+    bookedDays:live.cpd_booked_days||0,bookedDates:live.cpd_booked_dates||[]};
 }
 function pick(key){
   S.picked.add(key);
-  // A CPD buy takes the whole day, so it starts at everything that is available.
+  // A CPD buy takes the whole day, so its impressions are the forecast for its dates.
   const slot=S.slots.find(s=>s.slot_key===key);
-  if(slot&&slot.pricing_model==='CPD'&&!S.alloc.get(key)) S.alloc.set(key,win(slot).available);
+  if(slot&&isCpd(slot)&&win(slot).available) S.alloc.set(key,win(slot).available);
 }
 function unpick(key){S.picked.delete(key);S.alloc.delete(key);S.dates.delete(key);if(S.capped===key) S.capped='';}
 function refresh(){renderPagePicker();renderPageBlocks();renderAdded();renderSummary();}
@@ -520,7 +535,7 @@ $('pageBlocks').addEventListener('click',e=>{
   const page=block.dataset.block;
   const allButton=e.target.closest('[data-all]');
   if(allButton){
-    S.slots.filter(s=>s.page===page&&s.status==='available').forEach(s=>allButton.dataset.all==='1'?pick(s.slot_key):unpick(s.slot_key));
+    S.slots.filter(s=>s.page===page&&openToBook(s)).forEach(s=>allButton.dataset.all==='1'?pick(s.slot_key):unpick(s.slot_key));
   }else{
     const key=e.target.closest('tr[data-slot]')?.dataset.slot;
     if(!key) return;
@@ -555,7 +570,7 @@ $('pageBlocks').addEventListener('input',onRequiredInput);
 $('addedSlots').addEventListener('input',onRequiredInput);
 
 function lineCost(slot,impressions,days){
-  if(slot.pricing_model==='CPD'&&slot.cpd_rate) return slot.cpd_rate*days;
+  if(isCpd(slot)&&slot.cpd_rate) return slot.cpd_rate*days;
   if(slot.cpm_rate) return impressions/1000*slot.cpm_rate;
   return slot.cpd_rate*days;
 }
@@ -565,7 +580,8 @@ function planLines(){
   const lines=S.slots.filter(s=>S.picked.has(s.slot_key)).map(slot=>{
     const impressions=S.alloc.get(slot.slot_key)||0;
     const w=win(slot);
-    const gross=lineCost(slot,impressions,w.days);
+    // No impressions means the line is not bookable yet, so it adds nothing to the totals.
+    const gross=impressions?lineCost(slot,impressions,w.days):0;
     return {slot,impressions,w,gross,net:gross*netFactor()};
   });
   if(logoOn()){
@@ -597,14 +613,14 @@ function renderAdded(){
       <tbody>${lines.map(({slot:s,impressions,w,gross,net})=>`<tr data-slot="${escapeHtml(s.slot_key)}">
         <td>${escapeHtml(pageLabel(s.page))}</td>
         <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
-        <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+        <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
         <td class="num">${s.manual?(s.cpm_rate?`$${num(s.cpm_rate)} CPM`:'<span class="badge b-warn">Enter CPM</span>'):rateText(s)}</td>
         <td><input class="date-input" type="date" data-date="from" value="${w.from}" min="${planFrom}" max="${planTo}" aria-label="Start date for ${escapeHtml(s.slot_name)}"/></td>
         <td><input class="date-input" type="date" data-date="to" value="${w.to}" min="${planFrom}" max="${planTo}" aria-label="End date for ${escapeHtml(s.slot_name)}"/></td>
         <td class="num">${w.days}</td>
-        <td class="num">${s.manual?'–':num(w.available)}</td>
-        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
-        <td class="num">${impressions&&w.available?Math.round(impressions/w.available*100)+'%':'–'}</td>
+        <td class="num">${s.manual||isCpd(s)?'–':num(w.available)}</td>
+        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:isCpd(s)?(impressions?`<strong>${num(impressions)}</strong><div class="slot-meta">forecast for these days</div>`:cpdBadge(w)):`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
+        <td class="num">${impressions&&w.available&&!isCpd(s)?Math.round(impressions/w.available*100)+'%':'–'}</td>
         <td class="num">${impressions?money(gross):'–'}</td>
         <td class="num">${impressions?money(net):'–'}</td>
         <td><button class="btn" data-remove-slot="${escapeHtml(s.slot_key)}" title="Remove this slot" style="padding:2px 8px;font-size:13px">×</button></td>
@@ -612,8 +628,9 @@ function renderAdded(){
       <tr class="total-row"><td colspan="8"><strong>Total · ${lines.length} slot${lines.length===1?'':'s'}${S.discount?` · ${S.discount}% discount`:''}</strong></td><td class="num"><strong>${num(total)}</strong></td><td></td><td class="num"><strong>${money(gross)}</strong></td><td class="num"><strong>${money(net)}</strong></td><td></td></tr>
       </tbody></table></div>`;
   }
-  const missing=lines.filter(l=>!l.impressions).length;
-  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':missing?`${missing} added slot${missing===1?' has':'s have'} no impressions yet (marked in red). Fill ${missing===1?'it':'them'} in to create the plan.`:'';
+  const taken=lines.filter(l=>!l.impressions&&isCpd(l.slot));
+  const missing=lines.filter(l=>!l.impressions&&!isCpd(l.slot)).length;
+  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':taken.length?`${taken.map(l=>l.slot.slot_name).join(', ')}: already booked on some of ${taken.length===1?'its':'their'} days. Move ${taken.length===1?'it':'them'} onto free days or remove ${taken.length===1?'it':'them'}.`:missing?`${missing} added slot${missing===1?' has':'s have'} no impressions yet (marked in red). Fill ${missing===1?'it':'them'} in to create the plan.`:'';
   $('createNote').textContent=note;
   $('createNote').classList.toggle('show',Boolean(note));
   $('createBtn').disabled=Boolean(note);
@@ -662,8 +679,8 @@ $('addedSlots').addEventListener('change',async e=>{
   }
   const available=win(slot).available;
   const current=S.alloc.get(key)||0;
-  // A CPD buy takes the whole day, so it follows the new total; a CPM number is only cut if it no longer fits.
-  if(slot.pricing_model==='CPD') S.alloc.set(key,available);
+  // A CPD buy takes the whole day, so it follows the new dates' forecast (nothing if a day is taken); a CPM number is only cut if it no longer fits.
+  if(isCpd(slot)) S.alloc.set(key,available);
   else if(current>available){S.alloc.set(key,available);S.capped=key;}
   if(!S.alloc.get(key)) S.alloc.delete(key);
   refresh();
@@ -713,10 +730,10 @@ function planModel(){
   // A plan with no phases is one "Full flight" phase, exactly as the BAU planner labels it.
   const PHASE='Full flight';
   const cells=({slot:s,impressions,w,gross,net})=>{
-    const cpd=s.pricing_model==='CPD'&&s.cpd_rate;
+    const cpd=isCpd(s)&&s.cpd_rate;
     const rate=cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate);
     return [w.from,w.to,S.country.toUpperCase(),s.marketplace.toUpperCase(),pageLabel(s.page),s.category||'',s.dimension||'',
-      s.slot_name,s.slot_code,w.days,s.pricing_model,n2(rate),n2(rate*factor),impressions,
+      s.slot_name,s.slot_code,w.days,isCpd(s)?'CPD':'CPM',n2(rate),n2(rate*factor),impressions,
       Math.round(gross),Math.round(net),Math.round(net*fx),PHASE,brand,s.manual?'Logo integration: impressions and CPM entered by hand':''];
   };
   const sumCols=['Est. views','Gross $','Net $','Net '+cur].map(label=>columns.findIndex(c=>c.label===label));
@@ -753,7 +770,7 @@ function planModel(){
     zones:lines.map(l=>l.slot.zone||''),
     grand,
     footnote:`Gross value ${money(grossTotal)} at rate card · ${disc}% discount applied · ${money(total)} net · ${cur} values estimated at the current FX rate. `
-      +`CPD placements are priced per day, not per impression; their views are the impressions reserved on the slot. `
+      +`CPD placements are priced per day, not per impression; their views are the slot's forecast for its days. `
       +`Impressions are forecasts, not guarantees.`
   };
 }
@@ -804,7 +821,7 @@ async function savePlan(){
     start_date:$('startDate').value,end_date:$('endDate').value,
     discount_pct:S.discount,currency:LOCAL_CURRENCY[S.country]||'USD',
     lines:planLines().map(({slot:s,impressions,w})=>{
-      const cpd=s.pricing_model==='CPD'&&s.cpd_rate;
+      const cpd=isCpd(s)&&s.cpd_rate;
       return {from:w.from,to:w.to,page:s.page,category:s.category||'',zone:s.zone||'',dimension:s.dimension||'',
         marketplace:s.marketplace,slot_code:s.slot_code,slot_name:s.slot_name,buy_type:cpd?'CPD':'CPM',
         rate:cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate),impressions,available_views:w.available,
@@ -881,12 +898,19 @@ async function loadPlanFromUrl(){
       continue;
     }
     const slot=S.slots.find(s=>s.slot_code===line.slot_code);
-    if(!slot||slot.status!=='available'){changed.push(line.slot_name+' is no longer open to book and was left out');continue;}
+    if(!slot||!openToBook(slot)){changed.push(line.slot_name+' is no longer open to book and was left out');continue;}
     if(ownDates){
       try{S.dates.set(slot.slot_key,await loadSlotWindow(slot,line.from,line.to));}
       catch(error){changed.push(line.slot_name+' was put back on the plan dates (its own dates could not be loaded)');}
     }
     const available=win(slot).available;
+    if(isCpd(slot)){
+      // Day-based: the line comes back with today's forecast, or flagged if a day has been taken since.
+      S.picked.add(slot.slot_key);
+      if(available) S.alloc.set(slot.slot_key,available);
+      else changed.push(line.slot_name+' is now booked on some of its days and needs new dates');
+      continue;
+    }
     if(line.impressions>available) changed.push(line.slot_name+' was cut to '+num(available)+' impressions, all that is available now');
     S.picked.add(slot.slot_key);
     S.alloc.set(slot.slot_key,Math.min(line.impressions,available));

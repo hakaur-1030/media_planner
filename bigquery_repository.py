@@ -281,14 +281,15 @@ def parse_bool(value) -> bool:
 
 def normalize_pricing_model(value) -> str:
     raw = norm(value)
-    if raw in {"cpd", "cost per day", "cost_per_day", "day"}:
+    # CPT is the booking feed's name for the same day-rate buy that slot_data calls CPD.
+    if raw in {"cpd", "cpt", "cost per day", "cost_per_day", "day"}:
         return "CPD"
     return "CPM"
 
 
 def infer_pricing_model_from_slot(slot_code: str, slot_name: str | None = None) -> str:
     text = f"{slot_code or ''} {slot_name or ''}".lower()
-    if "cpd" in text or "cost per day" in text or "cost_per_day" in text:
+    if "cpd" in text or "cpt" in text or "cost per day" in text or "cost_per_day" in text:
         return "CPD"
     return "CPM"
 

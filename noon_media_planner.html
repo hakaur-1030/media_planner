@@ -621,11 +621,11 @@ const COMCAT_UI_GROUPS=[
 ];
 function normalizePricingModel(value){
   const raw=String(value||'').trim().toLowerCase();
-  return (raw==='cpd' || raw.includes('day')) ? 'CPD' : 'CPM';
+  return (raw==='cpd' || raw==='cpt' || raw.includes('day')) ? 'CPD' : 'CPM';
 }
 function inferPricingModelFromSlot(slot){
   const text=`${slot?.slot_code||''} ${slot?.slot_name||''}`.toLowerCase();
-  return text.includes('cpd') ? 'CPD' : 'CPM';
+  return (text.includes('cpd') || text.includes('cpt')) ? 'CPD' : 'CPM';
 }
 function normalizeObjective(value){
   const raw=String(value||'').trim().toLowerCase();
@@ -1016,7 +1016,7 @@ function campaignDurationDays(){
 // views and both report a dash rather than a number in any export.
 function viewsBacked(row){
   const type=String((row&&row.buyType)||'').toUpperCase();
-  return type!=='CPD' && type!=='OFF-DECK';
+  return type!=='CPD' && type!=='CPT' && type!=='OFF-DECK';
 }
 function netAmount(row){ return Number((row&&row.net_amount)!=null?row.net_amount:row?.cost)||0; }
 function grossAmount(row){

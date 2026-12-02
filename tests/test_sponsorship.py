@@ -3,7 +3,7 @@ from datetime import datetime
 
 from bigquery_repository import LINE_HEADERS, LINE_SCHEMA, PLAN_TYPE_RUN_FIELDS, RUN_HEADERS, RUN_SCHEMA
 from models import EditablePlanLine
-from sponsorship import SponsorshipPlanRequest, build_plan_rows
+from sponsorship import SponsorshipPlanRequest, build_plan_rows, slot_entry
 
 
 def plan_request(**overrides):
@@ -79,6 +79,54 @@ class SponsorshipSaveTest(unittest.TestCase):
         outside.lines[1].to_date = outside.end_date.replace(day=20)
         with self.assertRaises(ValueError):
             build_plan_rows(outside, "SP-TEST", datetime(2026, 12, 1))
+
+
+def entry(pricing_model, **overrides):
+    values = dict(country="ae", slot_code="slot", slot_name="Slot", page="home_page", pricing_model=pricing_model,
+                  cpm_rate=18, cpd_rate=9000, forecast=1_000_000, booked=0, available=1_000_000, days=5)
+    values.update(overrides)
+    return slot_entry(**values)
+
+
+class CpdAvailabilityTest(unittest.TestCase):
+    """A CPD slot is bought by the day: any booking on a day takes that day, whatever the forecast."""
+
+    def test_free_cpd_slot_offers_its_whole_forecast(self):
+        slot = entry("CPD")
+        self.assertEqual((slot["status"], slot["available_views"], slot["cpd_booked_days"]), ("available", 1_000_000, 0))
+
+    def test_one_booked_day_takes_that_day_however_few_views_were_booked(self):
+        slot = entry("CPD", booked=1, available=999_999, cpd_booked_dates={"2026-12-12"})
+        self.assertEqual(slot["status"], "partly_booked")
+        self.assertEqual(slot["available_views"], 0)
+        self.assertEqual(slot["cpd_booked_dates"], ["2026-12-12"])
+
+    def test_cpd_slot_booked_every_day_is_fully_booked(self):
+        dates = {f"2026-12-1{day}" for day in range(5)}
+        self.assertEqual(entry("CPD", booked=5, available=999_995, cpd_booked_dates=dates)["status"], "fully_booked")
+
+    def test_cpt_is_read_as_cpd_everywhere(self):
+        import bigquery_repository, planner
+        for label in ("cpt", "CPT", " Cpt ", "cpd", "CPD"):
+            self.assertEqual(bigquery_repository.normalize_pricing_model(label), "CPD")
+            self.assertEqual(planner.normalize_pricing_model(label), "CPD")
+        for label in ("cpm", "CPM", "", None):
+            self.assertEqual(bigquery_repository.normalize_pricing_model(label), "CPM")
+            self.assertEqual(planner.normalize_pricing_model(label), "CPM")
+        # A slot typed CPT behaves as a CPD slot: day-based, and reported as CPD.
+        slot = entry("cpt", booked=1, available=999_999, cpd_booked_dates={"2026-12-12"})
+        self.assertEqual((slot["pricing_model"], slot["status"]), ("CPD", "partly_booked"))
+        # A plan line sent as CPT is saved as a CPD line, priced by the day.
+        request = plan_request()
+        payload = request.model_dump(by_alias=True, mode="json")
+        payload["lines"][1]["buy_type"] = "CPT"
+        _, lines = build_plan_rows(SponsorshipPlanRequest.model_validate(payload), "SP-TEST", datetime(2026, 12, 1))
+        self.assertEqual((lines[1]["buy_type"], lines[1]["gross_amount"]), ("CPD", 21900.0))
+
+    def test_cpm_slot_still_goes_by_impressions(self):
+        slot = entry("CPM", booked=400_000, available=600_000, cpd_booked_dates={"2026-12-12"})
+        self.assertEqual((slot["status"], slot["available_views"], slot["cpd_booked_dates"]), ("available", 600_000, []))
+        self.assertEqual(entry("CPM", booked=1_000_000, available=0)["status"], "fully_booked")
 
 
 if __name__ == "__main__":

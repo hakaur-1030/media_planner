@@ -10,15 +10,15 @@ import csv
 import json
 import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from bigquery_repository import slot_code_key
+from bigquery_repository import normalize_pricing_model, slot_code_key
 from config import Settings, get_settings
 from models import Marketplace, MediaPlanRequest
 
@@ -41,13 +41,26 @@ def slot_marketplace(slot_code: str, slot_name: str, page: str) -> str:
 
 
 def slot_entry(*, country, slot_code, slot_name, page, pricing_model, cpm_rate, cpd_rate,
-               forecast, booked, available, days, cpd_booked_days=0, zone="", dimension="") -> dict:
+               forecast, booked, available, days, cpd_booked_dates=(), zone="", dimension="") -> dict:
+    """One slot as the picker sees it.
+
+    A CPD slot is bought by the day, not by the impression, so its availability is a
+    yes or no per day: a day with any booking against it is taken, whatever the
+    forecast says. `cpd_booked_dates` are the taken days inside the plan window.
+    """
+    # CPT and CPD are two names for the same per-day buy; everything downstream sees "CPD".
+    pricing_model = normalize_pricing_model(pricing_model)
+    cpd = pricing_model == "CPD"
+    cpd_booked_dates = sorted(cpd_booked_dates) if cpd else []
     if forecast <= 0:
         status = "no_forecast"
-    elif available <= 0 or (pricing_model == "CPD" and days and cpd_booked_days >= days):
-        status = "fully_booked"
+    elif cpd:
+        taken = len(cpd_booked_dates)
+        status = "available" if not taken else "fully_booked" if taken >= days else "partly_booked"
+        # The whole day's forecast comes with a free CPD slot; a taken one has nothing to offer.
+        available = forecast if status == "available" else 0
     else:
-        status = "available"
+        status = "fully_booked" if available <= 0 else "available"
     return {
         "slot_key": f"{country}|{slot_code}",
         "country": country,
@@ -65,7 +78,8 @@ def slot_entry(*, country, slot_code, slot_name, page, pricing_model, cpm_rate, 
         "forecast_views": forecast,
         "booked_views": booked,
         "available_views": available,
-        "cpd_booked_days": cpd_booked_days,
+        "cpd_booked_days": len(cpd_booked_dates),
+        "cpd_booked_dates": cpd_booked_dates,
         "status": status,
     }
 
@@ -89,18 +103,25 @@ def inventory_from_bigquery(req: SponsorshipInventoryRequest, settings: Settings
     # Sponsorship is a manual pick, so the BAU ranking/eligibility gates do not apply.
     catalog = repo.fetch_slot_catalog(plan_req, enforce_eligibility=False)
     totals: dict[str, dict[str, int]] = defaultdict(lambda: {"forecast": 0, "booked": 0, "available": 0})
+    # Days inside the flight (09:00 on the start date up to 08:59 on the end date) with
+    # any booked views at all. For a CPD slot each of these days is taken.
+    booked_dates: dict[str, set[str]] = defaultdict(set)
     for row in repo.fetch_inventory(plan_req, enforce_eligibility=False):
         if row["country"] != country:
             continue
-        bucket = totals[slot_code_key(row["slot_code"])]
+        key = slot_code_key(row["slot_code"])
+        bucket = totals[key]
         bucket["forecast"] += row["forecast_views"]
         bucket["booked"] += row["booked_views"]
         bucket["available"] += row["available_views"]
+        if row["booked_views"] > 0 and req.start_date <= row["dt"] < req.end_date:
+            booked_dates[key].add(row["dt"].isoformat())
     slots = []
     for item in catalog:
         if item["country"] != country:
             continue
-        bucket = totals[slot_code_key(item["slot_code"])]
+        key = slot_code_key(item["slot_code"])
+        bucket = totals[key]
         slots.append(slot_entry(
             country=country,
             slot_code=item["slot_code"],
@@ -113,7 +134,7 @@ def inventory_from_bigquery(req: SponsorshipInventoryRequest, settings: Settings
             booked=bucket["booked"],
             available=bucket["available"],
             days=days,
-            cpd_booked_days=len(item.get("cpd_booked_service_dates") or []),
+            cpd_booked_dates=booked_dates[key] | set(item.get("cpd_booked_service_dates") or []),
             zone=item.get("zone") or "",
             dimension=item.get("dimension") or "",
         ))
@@ -127,6 +148,7 @@ def inventory_from_sample(req: SponsorshipInventoryRequest, sample_dir: Path) ->
     if not path.exists():
         return []
     days = (req.end_date - req.start_date).days
+    flight_dates = [(req.start_date + timedelta(days=offset)).isoformat() for offset in range(days)]
     slots = []
     with path.open(newline="") as handle:
         for row in csv.DictReader(handle, delimiter="|"):
@@ -137,13 +159,15 @@ def inventory_from_sample(req: SponsorshipInventoryRequest, sample_dir: Path) ->
                 slot_code=row["slot_code"],
                 slot_name=row["slot_name"],
                 page=row["page"],
-                pricing_model=(row["type"] or "CPM").upper(),
+                pricing_model=row["type"],
                 cpm_rate=float(row["cpm_rate"] or 0),
                 cpd_rate=float(row["cpd_rate"] or 0),
                 forecast=forecast,
                 booked=booked,
                 available=max(forecast - booked, 0),
                 days=days,
+                # The sample only holds a daily average, so a booked slot counts as booked every day.
+                cpd_booked_dates=flight_dates if booked > 0 else (),
                 zone=row.get("zone") or "",
                 dimension=" | ".join(
                     f"{label}: {row[key]}" for label, key in (("App", "app_dimension"), ("Web", "web_dimension"))
@@ -192,6 +216,11 @@ class SponsorshipLine(BaseModel):
     impressions: int = Field(gt=0)
     available_views: int = Field(0, ge=0)
     note: str = ""
+
+    @field_validator("buy_type", mode="before")
+    @classmethod
+    def read_cpt_as_cpd(cls, value):
+        return normalize_pricing_model(value)
 
 
 class SponsorshipPlanRequest(BaseModel):
