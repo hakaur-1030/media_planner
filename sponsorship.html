@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Noon Ads — Sponsorship Plan</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<link href="/static/planner_base.css?v=4" rel="stylesheet"/>
+</head>
+<body>
+<div class="shell">
+<nav class="topnav">
+  <a class="logo" href="/"><img class="logo-img" src="/static/logo.png" alt="noon ads logo"/></a>
+  <div class="nav-pills">
+    <div class="np active" id="sn1" onclick="nav(1)">Plan Setup</div>
+    <div class="np" id="sn2" onclick="goSlots()">Pages &amp; Slots</div>
+    <div class="np" id="sn3" onclick="goPlan()">Plan</div>
+  </div>
+  <div class="nav-right"><span class="chip">Sponsorship plan</span></div>
+</nav>
+
+<div class="main">
+
+<!-- P1: Setup -->
+<div class="panel show" id="p1">
+  <div class="card">
+    <div class="card-hd">Sponsorship type</div>
+    <div class="obj-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:0">
+      <div class="obj-card" data-type="platform" onclick="setType('platform')">
+        <div class="obj-title">Platform-led</div>
+        <div class="obj-desc">Sponsorship of a noon-wide event, built around homepage and event placements.</div>
+      </div>
+      <div class="obj-card" data-type="category" onclick="setType('category')">
+        <div class="obj-title">Category-led</div>
+        <div class="obj-desc">Sponsorship of a category event, built around that category's pages.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Brand Details</div>
+    <div class="fg fg-3">
+      <div class="field">
+        <label>Brand code</label>
+        <div class="brand-search-wrap">
+          <input id="brandSearch" type="text" placeholder="Search brand code or type a brand" autocomplete="off" oninput="onBrandSearch()" onfocus="onBrandSearch()"/>
+          <div class="brand-results" id="brandResults"></div>
+        </div>
+        <div class="brand-helper">Type at least 2 characters to search brand codes. Select multiple brands if needed.</div>
+        <div class="pill-group" id="brandChips" style="margin-top:8px"></div>
+      </div>
+      <div class="field"><label>Country (one per plan)</label>
+        <div class="pill-group" id="countryGroup" style="margin-top:4px">
+          <div class="pill" data-country="ae" onclick="setCountry('ae')">AE</div>
+          <div class="pill" data-country="sa" onclick="setCountry('sa')">SA</div>
+          <div class="pill" data-country="eg" onclick="setCountry('eg')">EG</div>
+        </div>
+      </div>
+      <div class="field"><label>Marketplace</label>
+        <div class="pill-group" id="marketplaceGroup" style="margin-top:4px">
+          <div class="pill on" data-mk="both" onclick="setMarketplace('both')">Both</div>
+          <div class="pill" data-mk="core" onclick="setMarketplace('core')">Core</div>
+          <div class="pill" data-mk="supermall" onclick="setMarketplace('supermall')">Supermall</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Comcat Selection</div>
+    <div class="pill-group" id="comcatGroup"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-hd">Event Details</div>
+    <div class="fg fg-4">
+      <div class="field"><label>Event</label><input id="eventName" type="text" placeholder="e.g. Diwali 2026"/></div>
+      <div class="field"><label>Tier</label><select id="tierName"><option value="">Select tier</option><option>Tier 1</option><option>Tier 2</option><option>Tier 3</option></select></div>
+      <div class="field"><label>Start date</label><input id="startDate" type="date"/></div>
+      <div class="field"><label>End date</label><input id="endDate" type="date"/></div>
+    </div>
+  </div>
+
+  <div class="hint-bar" id="setupWarning" style="background:var(--red-bg);border-color:rgba(196,53,53,.25);color:var(--red-text)"></div>
+  <div class="btn-row">
+    <a class="btn" href="/" style="text-decoration:none">← Plan type</a>
+    <button class="btn pri" id="toSlotsBtn" onclick="goSlots()">Next: Pages &amp; Slots →</button>
+  </div>
+</div>
+
+<!-- P2: Pages & slots -->
+<div class="panel" id="p2">
+  <div class="brand-header" style="margin-bottom:8px">
+    <div>
+      <div class="brand-title" id="planTitle"></div>
+      <div class="plan-sub" id="planSub" style="font-size:12px;color:var(--text2);margin-top:2px"></div>
+    </div>
+    <button class="btn" onclick="nav(1)">← Edit setup</button>
+  </div>
+  <div class="sample-banner" id="sampleBanner" style="display:none">Local copy: a BigQuery snapshot taken 26 Nov 2026. Forecast and bookings are 1&ndash;14 Dec 2026 daily averages scaled to your dates, and rates are the 1 Dec 2026 rate card. The deployed app reads live data for the exact dates.</div>
+
+  <div class="sticky-summary">
+    <div class="metric-grid" id="summaryMetrics"></div>
+  </div>
+
+  <div class="card">
+    <div class="page-head">
+      <div class="card-hd">1. Pick a page</div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <div class="field" style="width:220px"><input id="pageSearch" type="text" placeholder="Search pages" oninput="renderPagePicker()"/></div>
+      </div>
+    </div>
+    <div id="pagePicker"></div>
+    <div class="brand-helper" id="pageHiddenNote"></div>
+  </div>
+
+  <div class="card-hd" id="slotsHeading" style="margin:18px 4px 10px;font-size:14px;color:var(--text)">2. Pick slots on this page</div>
+  <div id="pageBlocks"></div>
+
+  <div class="card" id="addedCard">
+    <div class="page-head">
+      <div>
+        <div class="card-hd">3. Added slots</div>
+        <div class="brand-helper" style="margin-top:2px">Each slot starts on the plan dates. Change a slot's dates and its forecast, bookings and available impressions are re-read for those dates.</div>
+      </div>
+      <div class="field" style="width:130px"><label>Discount %</label><input id="discountPct" type="number" min="0" max="100" step="0.5" value="0" oninput="setDiscount()"/></div>
+    </div>
+    <div id="addedSlots"></div>
+  </div>
+
+  <div class="hint-bar" id="createNote"></div>
+  <div class="btn-row">
+    <button class="btn" onclick="nav(1)">← Back</button>
+    <button class="btn pri" id="createBtn" onclick="goPlan()">Create plan →</button>
+  </div>
+</div>
+
+<!-- P3: Plan. Same line layout and exports as the BAU planner's final plan. -->
+<div class="panel" id="p3">
+  <div class="brand-header" style="margin-bottom:8px">
+    <div>
+      <div class="brand-title" id="finalTitle"></div>
+      <div class="plan-sub" id="finalSub" style="font-size:12px;color:var(--text2);margin-top:2px"></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" onclick="nav(2)">← Edit slots</button>
+      <button class="btn ghost" id="xlsxBtn" onclick="downloadPlanXlsx()">Download Excel</button>
+      <button class="btn ghost" id="copyBtn" onclick="copyPlanForSheets()">Copy for Google Sheets</button>
+      <button class="btn pri" id="saveBtn" onclick="savePlan()">Save plan</button>
+    </div>
+  </div>
+  <div class="hint-bar" id="saveNote" style="margin:0 0 12px"></div>
+  <div class="metric-grid" id="finalMetrics"></div>
+  <div class="card" style="padding:0;overflow:hidden">
+    <div class="tbl-container" id="finalTable"></div>
+    <div style="padding:0 16px 14px">
+      <div class="tot-row"><span class="tot-lbl">Total excl. VAT</span><span class="tot-val" id="finalTotal"></span></div>
+      <div class="brand-helper" id="finalFootnote" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+
+</div>
+</div>
+
+<script>
+const COMCATS=[
+  'audio_video','hair_personal_care','epc','fragrance','colour_cosmetics','camera','automotive','bags_luggage',
+  'jewelry','footwear','apparel','headsets_headphones','baby_consumables','home_improvement','furniture',
+  'kitchen_dining','bath_bedding','home_decor','laptop_accessories','laptops','small_appliances','mobiles',
+  'large_appliances','mobile_accessories','baby_nonconsumables','vg_accessories','grocery','sports_outdoor',
+  'books_media','vg_consoles','watches','stationery_office_supplies','wearables','eyewear','toys','health_nutrition'
+];
+const S={type:'',brands:[],country:'',marketplace:'both',comcats:[],slots:[],days:0,source:'',
+  loadedFor:'',pages:new Set(),picked:new Set(),alloc:new Map(),dates:new Map(),dateError:'',logo:{daily:0,cpm:0},discount:0,capped:'',brandTimer:null};
+
+const $=id=>document.getElementById(id);
+function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+const num=v=>Math.round(Number(v)||0).toLocaleString('en-US');
+function pageLabel(page){
+  const text=String(page||'').replace(/_/g,' ').trim();
+  return text===text.toLowerCase()?text.replace(/\b[a-z]/g,c=>c.toUpperCase()):text;
+}
+
+/* ---------- Step 1: setup ---------- */
+function setOn(selector,attr,value){
+  document.querySelectorAll(selector).forEach(el=>el.classList.toggle('on',el.dataset[attr]===value));
+}
+function setType(type){S.type=type;setOn('.obj-card','type',type);}
+function setCountry(country){S.country=country;setOn('#countryGroup .pill','country',country);}
+function setMarketplace(mk){S.marketplace=mk;setOn('#marketplaceGroup .pill','mk',mk);}
+function renderComcats(){
+  $('comcatGroup').innerHTML=COMCATS.map(c=>`<div class="pill${S.comcats.includes(c)?' on':''}" data-comcat="${c}">${escapeHtml(c.replace(/_/g,' '))}</div>`).join('');
+}
+$('comcatGroup').addEventListener('click',e=>{
+  const c=e.target.closest('.pill')?.dataset.comcat;
+  if(!c) return;
+  S.comcats=S.comcats.includes(c)?S.comcats.filter(x=>x!==c):[...S.comcats,c];
+  renderComcats();
+});
+
+function onBrandSearch(){
+  const q=$('brandSearch').value.trim();
+  clearTimeout(S.brandTimer);
+  if(q.length<2){$('brandResults').style.display='none';return;}
+  S.brandTimer=setTimeout(async()=>{
+    let codes=[];
+    try{codes=(await (await fetch(`/api/brand-codes/search?q=${encodeURIComponent(q)}&limit=30`)).json()).brand_codes||[];}catch(e){}
+    const rows=[...codes.map(c=>[c,c]),[`Use "${q}" as custom brand`,q]];
+    $('brandResults').innerHTML=rows.map(([label,value])=>`<div class="brand-result" data-brand="${escapeHtml(value)}">${escapeHtml(label)}</div>`).join('');
+    $('brandResults').style.display='block';
+  },180);
+}
+$('brandResults').addEventListener('click',e=>{
+  const brand=e.target.closest('.brand-result')?.dataset.brand;
+  if(!brand) return;
+  if(!S.brands.includes(brand)) S.brands.push(brand);
+  $('brandSearch').value='';
+  $('brandResults').style.display='none';
+  renderBrandChips();
+});
+function renderBrandChips(){
+  $('brandChips').innerHTML=S.brands.map(b=>`<div class="pill on" style="display:flex;gap:6px;align-items:center">${escapeHtml(b)} <span data-remove="${escapeHtml(b)}" style="cursor:pointer;color:var(--text2)">×</span></div>`).join('');
+}
+$('brandChips').addEventListener('click',e=>{
+  const b=e.target.dataset.remove;
+  if(!b) return;
+  S.brands=S.brands.filter(x=>x!==b);
+  renderBrandChips();
+});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('.brand-search-wrap')) $('brandResults').style.display='none';
+});
+
+function setupProblems(){
+  const typed=$('brandSearch').value.trim();
+  if(!S.brands.length&&typed){S.brands.push(typed);$('brandSearch').value='';renderBrandChips();}
+  const missing=[];
+  if(!S.type) missing.push('sponsorship type');
+  if(!S.brands.length) missing.push('brand');
+  if(!S.country) missing.push('country');
+  if(!S.comcats.length) missing.push('Comcat');
+  if(!$('eventName').value.trim()) missing.push('event');
+  if(!$('tierName').value.trim()) missing.push('tier');
+  if(!$('startDate').value||!$('endDate').value) missing.push('start and end dates');
+  if(missing.length) return `Please fill in: ${missing.join(', ')}.`;
+  if($('endDate').value<=$('startDate').value) return 'The end date must be after the start date.';
+  return '';
+}
+function showWarning(message){
+  $('setupWarning').textContent=message;
+  $('setupWarning').classList.toggle('show',Boolean(message));
+}
+function nav(step){
+  [1,2,3].forEach(n=>{
+    $('p'+n).classList.toggle('show',n===step);
+    $('sn'+n).classList.toggle('active',n===step);
+    $('sn'+n).classList.toggle('done',n<step);
+  });
+  window.scrollTo(0,0);
+}
+
+async function goSlots(){
+  const problem=setupProblems();
+  showWarning(problem);
+  if(problem){nav(1);return;}
+  const payload={country:S.country,marketplace:S.marketplace,start_date:$('startDate').value,end_date:$('endDate').value};
+  const signature=JSON.stringify(payload);
+  if(signature!==S.loadedFor){
+    const btn=$('toSlotsBtn');
+    btn.disabled=true;btn.textContent='Loading availability…';
+    try{
+      const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},body:signature});
+      const data=await res.json();
+      if(!res.ok) throw new Error(data?.detail?.message||data?.detail||'Unable to load availability.');
+      S.slots=data.slots;S.days=data.days;S.source=data.source;S.loadedFor=signature;
+      // Keep earlier picks only where the slot is still bookable for the new setup.
+      const bookable=new Set(S.slots.filter(s=>s.status==='available').map(s=>s.slot_key));
+      S.picked=new Set([...S.picked].filter(key=>bookable.has(key)));
+      // Availability changed with the setup, so earlier impression numbers no longer hold.
+      S.alloc.clear();S.dates.clear();S.dateError='';S.capped='';
+      const pages=new Set(S.slots.filter(s=>s.status==='available').map(s=>s.page));
+      S.pages=new Set([...S.pages].filter(page=>pages.has(page)));
+    }catch(error){
+      showWarning(String(error.message||error));
+      nav(1);
+      return;
+    }finally{
+      btn.disabled=false;btn.innerHTML='Next: Pages &amp; Slots →';
+    }
+  }
+  renderSlotsStep();
+  nav(2);
+}
+
+/* ---------- Step 2: pages and slots ---------- */
+// Which category pages belong to each Comcat. Hand-built from the page names in slot_data,
+// because no Comcat-to-page table exists yet. Pages not listed here count as platform pages.
+const BEAUTY=['beauty','super mall beauty page'];
+const FASHION=['mens fashion','womens fashion'];
+const COMCAT_PAGES={
+  audio_video:['audio video','av_bonanza','electronics'],
+  hair_personal_care:['hair care','beauty tools','clp_haircare_supermall',...BEAUTY],
+  epc:['skincare','clp_skincare_supermall',...BEAUTY],
+  fragrance:['fragrance','clp_men_fragrance_supermall','clp_women_fragrance_supermall',...BEAUTY],
+  colour_cosmetics:['makeup','clp_makeup_supermall',...BEAUTY],
+  camera:['cameras','camera_bonanza','electronics'],
+  automotive:['automotive'],
+  bags_luggage:FASHION,jewelry:FASHION,eyewear:FASHION,
+  footwear:[...FASHION,'kids fashion'],
+  apparel:[...FASHION,'kids fashion','sports_wear'],
+  headsets_headphones:['head phone','audio video','electronics'],
+  baby_consumables:['baby'],baby_nonconsumables:['baby'],
+  home_improvement:['home & kitchen'],furniture:['home & kitchen'],bath_bedding:['home & kitchen'],home_decor:['home & kitchen'],
+  kitchen_dining:['kitchen & dining','home & kitchen'],
+  laptop_accessories:['computers','electronics'],laptops:['computers','electronics'],
+  small_appliances:['appliances','small_appliances_bonanza'],
+  large_appliances:['large appliances','appliances','large_appliances_bonanza'],
+  mobiles:['mobiles','electronics'],mobile_accessories:['mobiles','electronics'],
+  vg_accessories:['gaming','electronics'],vg_consoles:['gaming','electronics'],
+  grocery:['grocery','pet store'],
+  sports_outdoor:['sports & outdoors','sports_wear','back to outdoor sale'],
+  books_media:[],
+  watches:['men watches','women watches'],
+  stationery_office_supplies:['stationery'],
+  wearables:['wearables','electronics'],
+  toys:['toys'],
+  health_nutrition:['health nutrition']
+};
+const CATEGORY_PAGES=new Set(Object.values(COMCAT_PAGES).flat());
+const pageKey=page=>String(page).trim().toLowerCase();
+const isCategoryPage=page=>CATEGORY_PAGES.has(pageKey(page));
+// Category pages show only for the chosen Comcats; platform pages always show.
+function pageAllowed(page){
+  if(!isCategoryPage(page)) return true;
+  return S.comcats.some(c=>(COMCAT_PAGES[c]||[]).includes(pageKey(page)));
+}
+function pageStats(){
+  const stats=new Map();
+  for(const slot of S.slots){
+    if(!pageAllowed(slot.page)) continue;
+    if(!stats.has(slot.page)) stats.set(slot.page,{page:slot.page,marketplace:slot.marketplace,open:[],closed:[],available:0,forecast:0});
+    const entry=stats.get(slot.page);
+    if(slot.status==='available'){entry.open.push(slot);entry.available+=slot.available_views;entry.forecast+=slot.forecast_views;}
+    else entry.closed.push(slot);
+  }
+  return [...stats.values()];
+}
+function rateText(slot){
+  const cpd=slot.cpd_rate?`$${num(slot.cpd_rate)} / day`:'';
+  const cpm=slot.cpm_rate?`$${num(slot.cpm_rate)} CPM`:'';
+  const rate=slot.pricing_model==='CPD'?(cpd||cpm):(cpm||cpd);
+  return rate||'<span class="badge b-warn">No rate</span>';
+}
+
+function renderSlotsStep(){
+  $('planTitle').textContent=`${S.brands.join(', ')} × ${$('eventName').value.trim()}`;
+  $('planSub').textContent=[
+    $('tierName').value.trim(),
+    S.type==='platform'?'Platform-led':'Category-led',
+    S.country.toUpperCase(),
+    S.marketplace==='both'?'Core + Supermall':pageLabel(S.marketplace),
+    S.comcats.map(c=>c.replace(/_/g,' ')).join(', '),
+    `${$('startDate').value} to ${$('endDate').value} (${S.days} day${S.days===1?'':'s'})`
+  ].join(' · ');
+  $('sampleBanner').style.display=S.source==='sample'?'block':'none';
+  // Drop pages and slots that the current Comcats no longer cover.
+  S.pages=new Set([...S.pages].filter(pageAllowed));
+  const kept=new Set(S.slots.filter(s=>pageAllowed(s.page)).map(s=>s.slot_key));
+  S.picked=new Set([...S.picked].filter(key=>kept.has(key)));
+  refresh();
+}
+
+function renderPagePicker(){
+  const all=pageStats();
+  const open=all.filter(p=>p.open.length).sort((a,b)=>b.available-a.available);
+  const query=$('pageSearch').value.trim().toLowerCase();
+  const matchesQuery=p=>!query||pageLabel(p.page).toLowerCase().includes(query);
+  const shown=open.filter(matchesQuery);
+  const closedPages=all.filter(p=>!p.open.length&&matchesQuery(p));
+  const pill=p=>`<div class="pill${S.pages.has(p.page)?' on':''}" data-page="${escapeHtml(p.page)}">${escapeHtml(pageLabel(p.page))}<span class="pill-count">${p.open.length}${added(p)?` · ${added(p)} added`:''}</span></div>`;
+  const added=p=>p.open.filter(s=>S.picked.has(s.slot_key)).length;
+  let html='';
+  const category=shown.filter(p=>isCategoryPage(p.page));
+  const platform=shown.filter(p=>!isCategoryPage(p.page));
+  const group=(label,pages)=>pages.length?`<div class="page-group-lbl">${label}</div><div class="pill-group">${pages.map(pill).join('')}</div>`:'';
+  // Lead with the group that fits the sponsorship type.
+  const groups=[group('Category pages for your Comcats',category),group('Platform pages',platform)];
+  html=(S.type==='platform'?groups.reverse():groups).join('');
+  if(!query||'logo integration'.includes(query)) html+=`<div class="page-group-lbl">Event assets (filled in by hand)</div><div class="pill-group"><div class="pill${S.pages.has(LOGO_KEY)?' on':''}" data-page="${LOGO_KEY}">Logo integration${logoOn()?'<span class="pill-count">added</span>':''}</div></div>`;
+  if(closedPages.length) html+=`<div class="page-group-lbl">Nothing open to book</div><div class="pill-group">${closedPages.map(p=>`<div class="pill off" title="Every slot is fully booked or has no forecast">${escapeHtml(pageLabel(p.page))}</div>`).join('')}</div>`;
+  $('pagePicker').innerHTML=html||'<div class="empty">No pages for this setup.</div>';
+  $('pageHiddenNote').textContent='One page opens at a time; slots you add stay in Added slots when you switch pages. The number on each page is how many slots are open to book. Category pages are limited to the Comcats chosen in setup. Greyed-out pages have nothing open for these dates.';
+}
+$('pagePicker').addEventListener('click',e=>{
+  const page=e.target.closest('.pill')?.dataset.page;
+  if(!page) return;
+  // Only one page is open at a time; added slots are kept when the page changes.
+  const wasOpen=S.pages.has(page);
+  S.pages.clear();
+  if(!wasOpen) S.pages.add(page);
+  refresh();
+});
+/* Logo integration is not a slot: it has no slot code, forecast or bookings, so its daily
+   impressions and CPM are typed in by hand and nothing caps them. It then travels through
+   Added slots, the plan and the exports like any other CPM line. */
+const LOGO_KEY='__logo__';
+const LOGO_SLOT={slot_key:LOGO_KEY,slot_code:'',slot_name:'Logo integration across event placements',page:'Event placements',
+  category:'',zone:'',dimension:'',marketplace:'core',pricing_model:'CPM',cpd_rate:0,manual:true};
+const logoOn=()=>S.logo.daily>0;
+const daysBetween=(from,to)=>Math.round((new Date(to)-new Date(from))/86400000);
+function logoTotals(){
+  const days=win(LOGO_SLOT).days;
+  const impressions=S.logo.daily*days;
+  return `${num(S.logo.daily)} a day × ${days} day${days===1?'':'s'} = <strong>${num(impressions)}</strong> impressions · <strong>$${num(impressions/1000*S.logo.cpm)}</strong> at rate`;
+}
+function logoBlock(){
+  return `<div class="card" id="logoBlock">
+    <div class="card-hd">Logo integration</div>
+    <div class="brand-helper" style="margin:2px 0 12px">The brand logo across the event's own placements. It is not a slot, so there is no forecast or availability to check: enter the agreed figures. Dates start on the plan dates and can be changed in Added slots.</div>
+    <div class="fg fg-4">
+      <div class="field"><label>Daily impressions</label><input id="logoDaily" type="text" inputmode="numeric" placeholder="e.g. 100000" value="${S.logo.daily||''}"/></div>
+      <div class="field"><label>CPM (USD)</label><input id="logoCpm" type="number" min="0" step="0.5" placeholder="e.g. 1" value="${S.logo.cpm||''}"/></div>
+    </div>
+    <div class="brand-helper" id="logoTotals" style="margin-top:10px">${logoTotals()}</div>
+  </div>`;
+}
+function renderPageBlocks(){
+  if(S.pages.has(LOGO_KEY)){
+    $('slotsHeading').style.display='none';
+    $('pageBlocks').innerHTML=logoBlock();
+    return;
+  }
+  const stats=pageStats().filter(p=>S.pages.has(p.page));
+  // Keep blocks in the order the pages were picked.
+  const order=[...S.pages];
+  stats.sort((a,b)=>order.indexOf(a.page)-order.indexOf(b.page));
+  $('slotsHeading').style.display=stats.length?'block':'none';
+  $('pageBlocks').innerHTML=stats.map(p=>{
+    const slots=[...p.open].sort((a,b)=>b.available_views-a.available_views);
+    const pickedCount=slots.filter(s=>S.picked.has(s.slot_key)).length;
+    const closed=[...p.closed].sort((a,b)=>b.forecast_views-a.forecast_views);
+    return `<div class="card" data-block="${escapeHtml(p.page)}">
+      <div class="page-head">
+        <div>
+          <div class="card-hd">${escapeHtml(pageLabel(p.page))} <span class="country-chip" style="margin-left:6px">${p.marketplace}</span></div>
+          <div class="brand-helper" style="margin-top:2px">${pickedCount} of ${slots.length} open slots selected${closed.length?` · ${closed.length} not bookable`:''}</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn" data-all="1" style="font-size:12px;padding:6px 12px">Select all</button>
+          <button class="btn" data-all="0" style="font-size:12px;padding:6px 12px">Clear</button>
+        </div>
+      </div>
+      <div class="tbl-container"><table class="slot-table">
+        <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Available impressions</th><th class="num">Required impressions</th></tr></thead>
+        <tbody>${slots.map(s=>{
+          const on=S.picked.has(s.slot_key);
+          const w=win(s);
+          const freePct=Math.max(0,Math.min(100,Math.round(s.available_views/s.forecast_views*100)));
+          return `<tr class="${on?'picked':''}" data-slot="${escapeHtml(s.slot_key)}" style="cursor:pointer">
+            <td><input type="checkbox" ${on?'checked':''} aria-label="Select ${escapeHtml(s.slot_name)}"/></td>
+            <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
+            <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+            <td class="num">${rateText(s)}</td>
+            <td class="num">${num(w.forecast)}</td>
+            <td class="num">${num(w.booked)}</td>
+            <td class="num"><strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div></td>
+            <td class="num"><input class="req-input${S.capped===s.slot_key?' capped':''}" type="text" inputmode="numeric" placeholder="0" value="${S.alloc.get(s.slot_key)||''}" aria-label="Required impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}</td>
+          </tr>`;
+        }).join('')}${closed.map(s=>`<tr class="closed">
+            <td><input type="checkbox" disabled aria-label="${escapeHtml(s.slot_name)} cannot be booked"/></td>
+            <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
+            <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+            <td class="num">${rateText(s)}</td>
+            <td class="num">${s.forecast_views?num(s.forecast_views):'–'}</td>
+            <td class="num">${s.forecast_views?num(s.booked_views):'–'}</td>
+            <td class="num"><span class="badge b-closed">${s.status==='fully_booked'?'Fully booked':'No forecast'}</span></td>
+            <td class="num">–</td>
+          </tr>`).join('')}</tbody>
+      </table></div>
+    </div>`;
+  }).join('')||'<div class="empty">Pick a page above to see its slots.</div>';
+}
+// Every added slot can run on its own dates inside the plan window. A slot on the plan dates
+// uses the figures loaded with the page; a slot on its own dates uses figures read from the
+// inventory source for exactly those dates (stored in S.dates when the dates are changed).
+function win(slot){
+  if(slot.manual) return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,forecast:0,booked:0,available:0};
+  return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,
+    forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views)};
+}
+async function loadSlotWindow(slot,from,to){
+  const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({country:S.country,marketplace:'both',start_date:from,end_date:to,slot_code:slot.slot_code})});
+  const data=await res.json();
+  if(!res.ok) throw new Error(data?.detail?.message||data?.detail||'HTTP '+res.status);
+  const live=data.slots[0];
+  if(!live) throw new Error('no availability came back for it');
+  return {from,to,days:data.days,forecast:live.forecast_views,booked:live.booked_views,
+    available:live.status==='available'?Math.floor(live.available_views):0};
+}
+function pick(key){
+  S.picked.add(key);
+  // A CPD buy takes the whole day, so it starts at everything that is available.
+  const slot=S.slots.find(s=>s.slot_key===key);
+  if(slot&&slot.pricing_model==='CPD'&&!S.alloc.get(key)) S.alloc.set(key,win(slot).available);
+}
+function unpick(key){S.picked.delete(key);S.alloc.delete(key);S.dates.delete(key);if(S.capped===key) S.capped='';}
+function refresh(){renderPagePicker();renderPageBlocks();renderAdded();renderSummary();}
+function focusRequired(containerId,key){
+  const input=[...document.querySelectorAll(`#${containerId} tr[data-slot]`)].find(tr=>tr.dataset.slot===key)?.querySelector('.req-input');
+  if(!input) return;
+  input.focus();
+  input.setSelectionRange(input.value.length,input.value.length);
+}
+$('pageBlocks').addEventListener('click',e=>{
+  if(e.target.closest('.req-input')) return;
+  const block=e.target.closest('[data-block]');
+  if(!block) return;
+  const page=block.dataset.block;
+  const allButton=e.target.closest('[data-all]');
+  let focusKey='';
+  if(allButton){
+    S.slots.filter(s=>s.page===page&&s.status==='available').forEach(s=>allButton.dataset.all==='1'?pick(s.slot_key):unpick(s.slot_key));
+  }else{
+    const key=e.target.closest('tr[data-slot]')?.dataset.slot;
+    if(!key) return;
+    if(S.picked.has(key)) unpick(key); else{pick(key);focusKey=key;}
+  }
+  refresh();
+  if(focusKey) focusRequired('pageBlocks',focusKey);
+});
+// Typing a number adds the slot; the number can never exceed what is available.
+// The same handler serves the page table and the Added slots table.
+function onRequiredInput(e){
+  if(e.target.id==='logoDaily'||e.target.id==='logoCpm'){
+    S.logo.daily=parseInt($('logoDaily').value.replace(/\D/g,''),10)||0;
+    S.logo.cpm=Math.max(parseFloat($('logoCpm').value)||0,0);
+    if(!logoOn()) S.dates.delete(LOGO_KEY);
+    $('logoTotals').innerHTML=logoTotals();
+    renderPagePicker();renderAdded();renderSummary();
+    return;
+  }
+  if(!e.target.classList.contains('req-input')) return;
+  const key=e.target.closest('tr[data-slot]').dataset.slot;
+  const slot=S.slots.find(s=>s.slot_key===key);
+  const limit=win(slot).available;
+  let value=parseInt(e.target.value.replace(/\D/g,''),10)||0;
+  S.capped=value>limit?key:(S.capped===key?'':S.capped);
+  value=Math.min(value,limit);
+  if(value>0){S.picked.add(key);S.alloc.set(key,value);}
+  else S.alloc.delete(key);
+  refresh();
+  focusRequired(e.currentTarget.id,key);
+}
+$('pageBlocks').addEventListener('input',onRequiredInput);
+$('addedSlots').addEventListener('input',onRequiredInput);
+
+function lineCost(slot,impressions,days){
+  if(slot.pricing_model==='CPD'&&slot.cpd_rate) return slot.cpd_rate*days;
+  if(slot.cpm_rate) return impressions/1000*slot.cpm_rate;
+  return slot.cpd_rate*days;
+}
+const money=v=>'$'+num(v);
+const netFactor=()=>Math.max(1-S.discount/100,0);
+function planLines(){
+  const lines=S.slots.filter(s=>S.picked.has(s.slot_key)).map(slot=>{
+    const impressions=S.alloc.get(slot.slot_key)||0;
+    const w=win(slot);
+    const gross=lineCost(slot,impressions,w.days);
+    return {slot,impressions,w,gross,net:gross*netFactor()};
+  });
+  if(logoOn()){
+    const slot={...LOGO_SLOT,cpm_rate:S.logo.cpm};
+    const w=win(slot);
+    const impressions=S.logo.daily*w.days;
+    const gross=impressions/1000*S.logo.cpm;
+    lines.unshift({slot,impressions,w,gross,net:gross*netFactor()});
+  }
+  return lines;
+}
+function setDiscount(){
+  S.discount=Math.min(Math.max(parseFloat($('discountPct').value)||0,0),100);
+  renderAdded();
+}
+
+function renderAdded(){
+  const lines=planLines();
+  if(!lines.length){
+    $('addedSlots').innerHTML='<div class="empty">No slots added yet. Tick a slot above or type its required impressions.</div>';
+  }else{
+    const total=lines.reduce((sum,l)=>sum+l.impressions,0);
+    const gross=lines.reduce((sum,l)=>sum+l.gross,0);
+    const net=lines.reduce((sum,l)=>sum+l.net,0);
+    const planFrom=$('startDate').value, planTo=$('endDate').value;
+    const error=S.dateError?`<div class="hint-bar show" style="margin:0 0 10px;background:var(--red-bg);border-color:rgba(196,53,53,.25);color:var(--red-text)">${escapeHtml(S.dateError)}</div>`:'';
+    $('addedSlots').innerHTML=`${error}<div class="tbl-container"><table class="slot-table">
+      <thead><tr><th>Page</th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th>From</th><th>To</th><th class="num">Days</th><th class="num">Available impressions</th><th class="num">Final impressions</th><th class="num">% of available</th><th class="num">Gross cost</th><th class="num">Net cost</th><th style="width:34px"></th></tr></thead>
+      <tbody>${lines.map(({slot:s,impressions,w,gross,net})=>`<tr data-slot="${escapeHtml(s.slot_key)}">
+        <td>${escapeHtml(pageLabel(s.page))}</td>
+        <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
+        <td><span class="badge ${s.pricing_model==='CPD'?'b-cpd':'b-cpm'}">${s.pricing_model}</span></td>
+        <td class="num">${s.manual?(s.cpm_rate?`$${num(s.cpm_rate)} CPM`:'<span class="badge b-warn">Enter CPM</span>'):rateText(s)}</td>
+        <td><input class="date-input" type="date" data-date="from" value="${w.from}" min="${planFrom}" max="${planTo}" aria-label="Start date for ${escapeHtml(s.slot_name)}"/></td>
+        <td><input class="date-input" type="date" data-date="to" value="${w.to}" min="${planFrom}" max="${planTo}" aria-label="End date for ${escapeHtml(s.slot_name)}"/></td>
+        <td class="num">${w.days}</td>
+        <td class="num">${s.manual?'–':num(w.available)}</td>
+        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:`<input class="req-input${S.capped===s.slot_key||!impressions?' capped':''}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
+        <td class="num">${impressions&&w.available?Math.round(impressions/w.available*100)+'%':'–'}</td>
+        <td class="num">${impressions?money(gross):'–'}</td>
+        <td class="num">${impressions?money(net):'–'}</td>
+        <td><button class="btn" data-remove-slot="${escapeHtml(s.slot_key)}" title="Remove this slot" style="padding:2px 8px;font-size:13px">×</button></td>
+      </tr>`).join('')}
+      <tr class="total-row"><td colspan="8"><strong>Total · ${lines.length} slot${lines.length===1?'':'s'}${S.discount?` · ${S.discount}% discount`:''}</strong></td><td class="num"><strong>${num(total)}</strong></td><td></td><td class="num"><strong>${money(gross)}</strong></td><td class="num"><strong>${money(net)}</strong></td><td></td></tr>
+      </tbody></table></div>`;
+  }
+  const missing=lines.filter(l=>!l.impressions).length;
+  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':missing?`${missing} added slot${missing===1?' has':'s have'} no required impressions yet.`:'';
+  $('createNote').textContent=note;
+  $('createNote').classList.toggle('show',Boolean(note));
+  $('createBtn').disabled=Boolean(note);
+  $('createBtn').style.opacity=note?.45:1;
+  $('createBtn').style.cursor=note?'not-allowed':'pointer';
+}
+$('addedSlots').addEventListener('click',e=>{
+  const key=e.target.closest('[data-remove-slot]')?.dataset.removeSlot;
+  if(!key) return;
+  if(key===LOGO_KEY){S.logo={daily:0,cpm:0};S.dates.delete(LOGO_KEY);}
+  else unpick(key);
+  refresh();
+});
+// A slot's own dates: kept inside the plan window, end after start. Changing them re-reads
+// that slot's forecast and bookings for the new dates, and its impressions follow.
+$('addedSlots').addEventListener('change',async e=>{
+  const which=e.target.dataset.date;
+  if(!which) return;
+  const row=e.target.closest('tr[data-slot]');
+  const key=row.dataset.slot;
+  const slot=key===LOGO_KEY?LOGO_SLOT:S.slots.find(s=>s.slot_key===key);
+  const planFrom=$('startDate').value, planTo=$('endDate').value;
+  let {from,to}=win(slot);
+  if(which==='from') from=e.target.value||from; else to=e.target.value||to;
+  if(from<planFrom) from=planFrom;
+  if(to>planTo) to=planTo;
+  if(to<=from){refresh();return;}
+  S.dateError='';
+  if(slot.manual){
+    // Nothing to re-read for a hand-filled line: only its days change.
+    if(from===planFrom&&to===planTo) S.dates.delete(key);
+    else S.dates.set(key,{from,to,days:daysBetween(from,to),forecast:0,booked:0,available:0});
+    refresh();
+    return;
+  }
+  if(from===planFrom&&to===planTo) S.dates.delete(key);
+  else{
+    row.style.opacity=.5;
+    try{S.dates.set(key,await loadSlotWindow(slot,from,to));}
+    catch(error){
+      S.dateError=`Could not load availability for ${slot.slot_name} on ${from} to ${to}: ${error.message||error}. Its dates were not changed.`;
+      refresh();
+      return;
+    }
+    if(!S.picked.has(key)){S.dates.delete(key);return;}  // removed while loading
+  }
+  const available=win(slot).available;
+  const current=S.alloc.get(key)||0;
+  // A CPD buy takes the whole day, so it follows the new total; a CPM number is only cut if it no longer fits.
+  if(slot.pricing_model==='CPD') S.alloc.set(key,available);
+  else if(current>available){S.alloc.set(key,available);S.capped=key;}
+  if(!S.alloc.get(key)) S.alloc.delete(key);
+  refresh();
+});
+
+function renderSummary(){
+  const lines=planLines();
+  const forecast=lines.reduce((sum,l)=>sum+l.w.forecast,0);
+  const available=lines.reduce((sum,l)=>sum+l.w.available,0);
+  const required=lines.reduce((sum,l)=>sum+l.impressions,0);
+  $('summaryMetrics').innerHTML=`
+    <div class="metric"><div class="ml">Slots added</div><div class="mv">${lines.length}</div><div class="ms">across ${new Set(lines.map(l=>l.slot.page)).size} pages</div></div>
+    <div class="metric"><div class="ml">Forecast capacity</div><div class="mv">${num(forecast)}</div><div class="ms">added slots, on their own dates</div></div>
+    <div class="metric"><div class="ml">Available impressions</div><div class="mv">${num(available)}</div><div class="ms">${forecast?Math.round(available/forecast*100):0}% of capacity still open</div></div>
+    <div class="metric accent"><div class="ml">Required impressions</div><div class="mv">${num(required)}</div><div class="ms">${available?Math.round(required/available*100):0}% of what is available</div></div>`;
+}
+
+/* ---------- Step 3: the plan ---------- */
+// One model drives the on-screen table, the Excel download and the clipboard copy.
+// Columns, groups and totals follow the BAU planner's planExportModel so both plan
+// types come out in the same shape (and share /api/export/xlsx).
+const FX={USD:1,AED:3.6725,SAR:3.75,EGP:50};
+const LOCAL_CURRENCY={ae:'AED',sa:'SAR',eg:'EGP'};
+fetch('/api/fx-rates',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{
+  Object.entries(d?.rates||{}).forEach(([cur,rate])=>{if(FX[cur]&&Number(rate)>0) FX[cur]=Number(rate);});
+}).catch(()=>{});
+const n2=v=>Math.round((Number(v)||0)*100)/100;
+
+function planModel(){
+  const lines=planLines();
+  const cur=LOCAL_CURRENCY[S.country]||'USD';
+  const fx=FX[cur]||1;
+  const brand=S.brands.join(', ');
+  const event=$('eventName').value.trim();
+  const tier=$('tierName').value.trim();
+  const from=$('startDate').value, to=$('endDate').value;
+  const columns=[
+    {label:'From',type:'text'},{label:'To',type:'text'},{label:'Country',type:'text'},{label:'Marketplace',type:'text'},
+    {label:'Page',type:'text'},{label:'Category',type:'text'},{label:'Dimension',type:'text'},
+    {label:'Asset / Slot',type:'text'},{label:'Slot code',type:'text'},{label:'Days',type:'int'},{label:'Buy type',type:'text'},
+    {label:'Gross rate',type:'rate'},{label:'Net rate',type:'rate'},{label:'Est. views',type:'int'},
+    {label:'Gross $',type:'usd'},{label:'Net $',type:'usd'},{label:'Net '+cur,type:'cur'},
+    {label:'Phase',type:'text'},{label:'Brand',type:'text'},{label:'Note',type:'text'}
+  ];
+  const comcats=S.comcats.map(c=>c.replace(/_/g,' ')).join(', ');
+  const disc=S.discount, factor=netFactor();
+  // A plan with no phases is one "Full flight" phase, exactly as the BAU planner labels it.
+  const PHASE='Full flight';
+  const cells=({slot:s,impressions,w,gross,net})=>{
+    const cpd=s.pricing_model==='CPD'&&s.cpd_rate;
+    const rate=cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate);
+    return [w.from,w.to,S.country.toUpperCase(),s.marketplace.toUpperCase(),pageLabel(s.page),s.category||'',s.dimension||'',
+      s.slot_name,s.slot_code,w.days,s.pricing_model,n2(rate),n2(rate*factor),impressions,
+      Math.round(gross),Math.round(net),Math.round(net*fx),PHASE,brand,s.manual?'Logo integration: impressions and CPM entered by hand':''];
+  };
+  const sumCols=['Est. views','Gross $','Net $','Net '+cur].map(label=>columns.findIndex(c=>c.label===label));
+  const rows=lines.map(cells);
+  const totalRow=label=>{
+    const out=new Array(columns.length).fill(null);
+    out[0]=label;
+    sumCols.forEach(i=>{out[i]=rows.reduce((sum,r)=>sum+r[i],0);});
+    return out;
+  };
+  const grand=totalRow('Total plan investment');
+  const grossTotal=grand[sumCols[1]], total=grand[sumCols[2]], views=grand[sumCols[0]];
+  const type=S.type==='platform'?'Platform-led':'Category-led';
+  return {
+    filename:`${brand||'sponsorship'}_${event}_${tier}`.trim().replace(/[^A-Za-z0-9]+/g,'_'),
+    title:`${brand} — ${event} sponsorship plan`,
+    subtitle:`${tier} · ${type} · ${S.days}-day activation across ${lines.length} placement${lines.length===1?'':'s'} · ${from} to ${to}`,
+    currency:cur,
+    meta:[
+      ['Plan type','Sponsorship ('+type+')'],['Event',event],['Tier',tier],['Country',S.country.toUpperCase()],
+      ['Marketplace',S.marketplace.toUpperCase()],['Comcat',comcats],['Flight',`${from} to ${to}`],['Duration',S.days+' days'],['Discount',disc+'%']
+    ],
+    metrics:[
+      ['Gross value',grossTotal,'usd','Rate card, before discount'],
+      ['Net value',total,'usd',disc+'% discount applied'],
+      ['Est. views',views,'int','Impressions reserved across all lines'],
+      ['Effective CPM',n2(views?total/(views/1000):0),'rate','Net cost per 1,000 views'],
+      ['Placements',lines.length,'int',new Set(lines.map(l=>l.slot.page)).size+' pages'],
+      ['Net value ('+cur+')',Math.round(total*fx),'cur','Estimated at current FX']
+    ],
+    columns,
+    groups:[{name:PHASE,share:100,count:rows.length,net:total,rows,subtotal:totalRow(PHASE+' subtotal')}],
+    // On screen only, as in the BAU planner: Zone is shown in the plan table but not exported.
+    zones:lines.map(l=>l.slot.zone||''),
+    grand,
+    footnote:`Gross value ${money(grossTotal)} at rate card · ${disc}% discount applied · ${money(total)} net · ${cur} values estimated at the current FX rate. `
+      +`CPD placements are priced per day, not per impression; their views are the impressions reserved on the slot. `
+      +`Impressions are forecasts, not guarantees.`
+  };
+}
+const isNum=type=>type!=='text';
+function fmtCell(value,type){
+  if(value==null||value==='') return '';
+  if(type==='text') return escapeHtml(value);
+  if(type==='rate') return '$'+Number(value).toLocaleString('en-US',{maximumFractionDigits:2});
+  if(type==='usd') return '$'+num(value);
+  return num(value);
+}
+
+function goPlan(){
+  if(!S.loadedFor){goSlots();return;}
+  renderAdded();
+  if($('createBtn').disabled){nav(2);$('createNote').scrollIntoView({block:'center'});return;}
+  const model=planModel();
+  $('finalTitle').textContent=model.title;
+  $('finalSub').textContent=model.subtitle;
+  $('finalMetrics').innerHTML=model.metrics.map(([label,value,type,note],i)=>
+    `<div class="metric${i===0?' accent':''}"><div class="ml">${escapeHtml(label)}</div><div class="mv">${type==='cur'?num(value):fmtCell(value,type)}</div><div class="ms">${escapeHtml(note)}</div></div>`).join('');
+  const pageAt=model.columns.findIndex(c=>c.label==='Page')+1;
+  const withZone=(arr,zone)=>[...arr.slice(0,pageAt),zone,...arr.slice(pageAt)];
+  const cols=withZone(model.columns,{label:'Zone',type:'text'});
+  const row=(cellsArr,cls)=>`<tr class="${cls||''}">${cellsArr.map((v,i)=>{
+    const text=cols[i].label==='Buy type'&&!cls?`<span class="badge ${v==='CPD'?'b-cpd':'b-cpm'}">${v}</span>`
+      :cols[i].label==='Slot code'?`<span class="slot-meta">${fmtCell(v,'text')}</span>`:fmtCell(v,cols[i].type);
+    return `<td class="${isNum(cols[i].type)?'num':''}">${cls&&text?`<strong>${text}</strong>`:text}</td>`;
+  }).join('')}</tr>`;
+  $('finalTable').innerHTML=`<table class="slot-table plan-table">
+    <thead><tr>${cols.map(c=>`<th class="${isNum(c.type)?'num':''}">${escapeHtml(c.label)}</th>`).join('')}</tr></thead>
+    <tbody>${model.groups[0].rows.map((r,i)=>row(withZone(r,model.zones[i]))).join('')}${row(withZone(model.grand,null),'total-row')}</tbody></table>`;
+  $('finalTotal').textContent=fmtCell(model.grand[model.columns.findIndex(c=>c.label==='Net $')],'usd');
+  $('finalFootnote').textContent=model.footnote;
+  // The plan may have changed since the last save, so saving is open again.
+  $('saveBtn').disabled=false;$('saveBtn').textContent='Save plan';
+  $('saveNote').classList.remove('show');
+  nav(3);
+}
+
+// Saves to the same plan tables as the BAU planner, marked plan_type = sponsorship.
+async function savePlan(){
+  const btn=$('saveBtn'), note=$('saveNote');
+  const payload={
+    sponsorship_type:S.type,brands:S.brands,country:S.country,marketplace:S.marketplace,comcats:S.comcats,
+    event:$('eventName').value.trim(),tier:$('tierName').value.trim(),
+    start_date:$('startDate').value,end_date:$('endDate').value,
+    discount_pct:S.discount,currency:LOCAL_CURRENCY[S.country]||'USD',
+    lines:planLines().map(({slot:s,impressions,w})=>{
+      const cpd=s.pricing_model==='CPD'&&s.cpd_rate;
+      return {from:w.from,to:w.to,page:s.page,category:s.category||'',zone:s.zone||'',dimension:s.dimension||'',
+        marketplace:s.marketplace,slot_code:s.slot_code,slot_name:s.slot_name,buy_type:cpd?'CPD':'CPM',
+        rate:cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate),impressions,available_views:w.available,
+        note:s.manual?'Logo integration: impressions and CPM entered by hand':''};
+    })
+  };
+  btn.disabled=true;btn.textContent='Saving…';
+  const show=(text,bad)=>{
+    note.textContent=text;note.classList.add('show');
+    note.style.cssText='margin:0 0 12px;'+(bad?'background:var(--red-bg);border-color:rgba(196,53,53,.25);color:var(--red-text)':'');
+  };
+  try{
+    const res=await fetch('/api/sponsorship/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data=await res.json();
+    if(!res.ok) throw new Error(data?.detail?.message||(typeof data?.detail==='string'?data.detail:'')||data?.message||'HTTP '+res.status);
+    const size=data.line_count+' lines, '+money(data.net_usd)+' net';
+    if(data.saved){show('Saved as '+data.plan_code+': '+size+'.');btn.textContent='Saved';}
+    else{show('Local copy: nothing was written, because this machine has no BigQuery connection. The plan passed all checks ('+size+') and would be saved as a sponsorship plan.');btn.disabled=false;btn.textContent='Save plan';}
+  }catch(error){
+    show('The plan was not saved: '+(error.message||error),true);
+    btn.disabled=false;btn.textContent='Save plan';
+  }
+}
+
+async function downloadPlanXlsx(){
+  const model=planModel();
+  try{
+    const res=await fetch('/api/export/xlsx',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(model)});
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const url=URL.createObjectURL(await res.blob());
+    const a=document.createElement('a');
+    a.href=url;a.download=model.filename+'.xlsx';
+    document.body.appendChild(a);a.click();a.remove();
+    URL.revokeObjectURL(url);
+  }catch(err){
+    alert('Could not build the Excel file: '+err.message+'\n\nUse Copy for Google Sheets instead.');
+  }
+}
+
+// Same clipboard layout as the BAU planner: a styled HTML table for Google Sheets,
+// with a plain TSV alongside as the fallback.
+async function copyPlanForSheets(){
+  const model=planModel();
+  const cols=model.columns, span=cols.length;
+  const esc=escapeHtml;
+  const plain=v=>String(v==null?'':v).replace(/[\t\r\n]+/g,' ').trim();
+  const align=i=>isNum(cols[i].type)?'right':'left';
+  const tsv=[], html=['<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:10pt">'];
+  const spacer=()=>{html.push(`<tr><td colspan="${span}" style="height:8px"></td></tr>`);tsv.push('');};
+  const dataRow=(cellsArr,style)=>{
+    html.push('<tr>'+cellsArr.map((v,i)=>`<td style="${style};text-align:${align(i)}">${esc(v==null?'':v)}</td>`).join('')+'</tr>');
+    tsv.push(cellsArr.map(plain).join('\t'));
+  };
+  html.push(`<tr><td colspan="${span}" style="font-size:15pt;font-weight:bold;color:#141821;padding:8px 6px">${esc(model.title)}</td></tr>`);
+  html.push(`<tr><td colspan="${span}" style="font-size:9pt;color:#5B6472;padding:0 6px 8px">${esc(model.subtitle)}</td></tr>`);
+  tsv.push(plain(model.title),plain(model.subtitle));
+  model.meta.forEach(([k,v])=>{
+    html.push(`<tr><td style="font-weight:bold;color:#5B6472;background:#F4F6F9">${esc(k)}</td><td colspan="${span-1}">${esc(v)}</td></tr>`);
+    tsv.push(plain(k)+'\t'+plain(v));
+  });
+  spacer();
+  const head='background:#1F2633;color:#fff;font-weight:bold';
+  html.push(`<tr><td colspan="3" style="${head}">Metric</td><td style="${head};text-align:right">Value</td><td colspan="${span-4}" style="${head}">Note</td></tr>`);
+  tsv.push('Metric\tValue\tNote');
+  model.metrics.forEach(([label,value,type,note])=>{
+    html.push(`<tr><td colspan="3" style="font-weight:bold;background:#F4F6F9">${esc(label)}</td><td style="text-align:right;background:#F4F6F9">${esc(value)}</td><td colspan="${span-4}" style="color:#5B6472;background:#F4F6F9">${esc(note)}</td></tr>`);
+    tsv.push(plain(label)+'\t'+plain(value)+'\t'+plain(note));
+  });
+  spacer();
+  html.push('<tr>'+cols.map((c,i)=>`<th style="${head};text-align:${align(i)};border:1px solid #2B3447">${esc(c.label)}</th>`).join('')+'</tr>');
+  tsv.push(cols.map(c=>plain(c.label)).join('\t'));
+  model.groups.forEach(grp=>{
+    const title=`${grp.name}  —  ${grp.count} placement${grp.count===1?'':'s'}  ·  ${grp.share}% of plan`;
+    html.push(`<tr><td colspan="${span}" style="background:#EDF3FD;color:#1A5FD4;font-weight:bold;border-left:3px solid #1A5FD4">${esc(title)}</td></tr>`);
+    tsv.push(plain(title));
+    grp.rows.forEach((r,ri)=>dataRow(r,`background:${ri%2?'#FAFBFC':'#FFFFFF'};border:1px solid #E1E5EC`));
+    dataRow(grp.subtotal,'background:#F4F6F9;font-weight:bold;border:1px solid #E1E5EC');
+  });
+  dataRow(model.grand,'background:#FFCF33;font-weight:bold;border:1px solid #F5B814');
+  html.push(`<tr><td colspan="${span}" style="padding-top:8px;color:#3A4252;font-size:9px">${esc(model.footnote)}</td></tr></table>`);
+  tsv.push('',plain(model.footnote));
+  const htmlText=html.join(''), tsvText=tsv.join('\n');
+  try{
+    if(window.ClipboardItem&&navigator.clipboard?.write){
+      await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([htmlText],{type:'text/html'}),'text/plain':new Blob([tsvText],{type:'text/plain'})})]);
+    }else await navigator.clipboard.writeText(tsvText);
+    $('copyBtn').textContent='Copied';
+  }catch(e){$('copyBtn').textContent='Copy failed';}
+  setTimeout(()=>{$('copyBtn').textContent='Copy for Google Sheets';},1800);
+}
+
+renderComcats();
+</script>
+</body>
+</html>

@@ -16,6 +16,10 @@ from models import EditablePlanLine, MediaPlanRequest
 MIN_RECENT_BOOKED_VIEWS = 100
 
 
+# Added for sponsorship plans. Rows written before these columns existed have NULL
+# in all four; a NULL plan_type means a BAU plan.
+PLAN_TYPE_RUN_FIELDS = ["plan_type", "sponsorship_type", "event", "tier"]
+
 RUN_HEADERS = [
     "plan_code",
     "created_at",
@@ -41,6 +45,7 @@ RUN_HEADERS = [
     "plan_link",
     "request_json",
     "diagnostics_json",
+    *PLAN_TYPE_RUN_FIELDS,
 ]
 
 LINE_HEADERS = [
@@ -105,6 +110,7 @@ RUN_SCHEMA = [
     bigquery.SchemaField("plan_link", "STRING"),
     bigquery.SchemaField("request_json", "STRING"),
     bigquery.SchemaField("diagnostics_json", "STRING"),
+    *[bigquery.SchemaField(name, "STRING") for name in PLAN_TYPE_RUN_FIELDS],
 ]
 
 LINE_SCHEMA = [
@@ -1318,8 +1324,15 @@ class BigQueryRepository:
             "plan_link": plan_link,
             "request_json": req.model_dump_json(by_alias=True),
             "diagnostics_json": json.dumps(diagnostics),
+            "plan_type": "bau",
         }
         run_errors = self.client.insert_rows_json(self.settings.plan_runs_table, [run_row])
+        if run_errors:
+            # A newly added column can take a few minutes to reach the streaming path.
+            # A BAU row needs none of the plan-type columns (NULL plan_type reads as BAU),
+            # so retry without them rather than fail the save.
+            legacy_row = {key: value for key, value in run_row.items() if key not in PLAN_TYPE_RUN_FIELDS}
+            run_errors = self.client.insert_rows_json(self.settings.plan_runs_table, [legacy_row])
         if run_errors:
             raise RuntimeError(f"BigQuery failed to write media_plan_runs: {run_errors}")
 
@@ -1368,6 +1381,19 @@ class BigQueryRepository:
                 raise RuntimeError(f"BigQuery failed to write media_plan_lines: {line_errors}")
         return plan_code, plan_link
 
+    def save_sponsorship_plan(self, run_row: dict, line_rows: list[dict]) -> None:
+        """Write a sponsorship plan (rows built by sponsorship.build_plan_rows) to the plan tables."""
+        self._ensure_table(self.settings.plan_runs_table, RUN_SCHEMA)
+        self._ensure_table(self.settings.plan_lines_table, LINE_SCHEMA)
+        # Lines first: a run row with no lines would look like a saved, empty plan.
+        line_errors = self.client.insert_rows_json(self.settings.plan_lines_table, line_rows)
+        if line_errors:
+            raise RuntimeError(f"BigQuery failed to write media_plan_lines: {line_errors}")
+        # No fallback here: without plan_type the row would read as a BAU plan.
+        run_errors = self.client.insert_rows_json(self.settings.plan_runs_table, [run_row])
+        if run_errors:
+            raise RuntimeError(f"BigQuery failed to write media_plan_runs: {run_errors}")
+
     def get_saved_plan(self, reference: str) -> dict | None:
         lookup = (reference or "").strip()
         if not lookup:
@@ -1386,6 +1412,9 @@ class BigQueryRepository:
             return None
 
         run_row = run_rows[0]
+        # The BAU planner cannot open a sponsorship plan: its request is a different shape.
+        if str(run_row.get("plan_type") or "").lower() == "sponsorship":
+            return None
         plan_code = str(run_row.get("plan_code") or lookup).strip()
         line_rows = self._query_records(
             f"""

@@ -1,0 +1,324 @@
+"""Sponsorship plans: manual, slot-level data entry (no recommendations).
+
+The only server-side job here is to tell the picker what can be booked: every
+slot for the plan's country and dates, with its rate-card rate, forecast
+capacity, and impressions still available after existing bookings.
+"""
+from __future__ import annotations
+
+import csv
+from collections import defaultdict
+from datetime import date, datetime
+from pathlib import Path
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from bigquery_repository import slot_code_key
+from config import Settings, get_settings
+from models import Marketplace, MediaPlanRequest
+
+router = APIRouter()
+
+
+class SponsorshipInventoryRequest(BaseModel):
+    country: str
+    marketplace: Marketplace = "both"
+    # Same window convention as BAU plans: 09:00 on start_date up to 08:59 on end_date.
+    start_date: date
+    end_date: date
+    # Set when one slot is re-read for its own dates inside a plan.
+    slot_code: str | None = None
+
+
+def slot_marketplace(slot_code: str, slot_name: str, page: str) -> str:
+    text = f"{slot_code} {slot_name} {page}".lower().replace("_", " ")
+    return "supermall" if ("supermall" in text or "super mall" in text) else "core"
+
+
+def slot_entry(*, country, slot_code, slot_name, page, pricing_model, cpm_rate, cpd_rate,
+               forecast, booked, available, days, cpd_booked_days=0, zone="", dimension="") -> dict:
+    if forecast <= 0:
+        status = "no_forecast"
+    elif available <= 0 or (pricing_model == "CPD" and days and cpd_booked_days >= days):
+        status = "fully_booked"
+    else:
+        status = "available"
+    return {
+        "slot_key": f"{country}|{slot_code}",
+        "country": country,
+        "slot_code": slot_code,
+        "slot_name": slot_name or slot_code,
+        "page": page or "Other",
+        # Same slot_data fields the BAU plan lines carry.
+        "category": page or "",
+        "zone": zone,
+        "dimension": dimension,
+        "marketplace": slot_marketplace(slot_code, slot_name, page),
+        "pricing_model": pricing_model,
+        "cpm_rate": cpm_rate,
+        "cpd_rate": cpd_rate,
+        "forecast_views": forecast,
+        "booked_views": booked,
+        "available_views": available,
+        "cpd_booked_days": cpd_booked_days,
+        "status": status,
+    }
+
+
+def inventory_from_bigquery(req: SponsorshipInventoryRequest, settings: Settings) -> list[dict]:
+    from bigquery_repository import BigQueryRepository
+
+    repo = BigQueryRepository(settings)
+    country = req.country.lower()
+    days = (req.end_date - req.start_date).days
+    plan_req = MediaPlanRequest(
+        brand="sponsorship",
+        countries=[country],
+        marketplace=req.marketplace,
+        start_date=req.start_date,
+        end_date=req.end_date,
+        budget=0,
+        currency="USD",
+        objective="visibility",
+    )
+    # Sponsorship is a manual pick, so the BAU ranking/eligibility gates do not apply.
+    catalog = repo.fetch_slot_catalog(plan_req, enforce_eligibility=False)
+    totals: dict[str, dict[str, int]] = defaultdict(lambda: {"forecast": 0, "booked": 0, "available": 0})
+    for row in repo.fetch_inventory(plan_req, enforce_eligibility=False):
+        if row["country"] != country:
+            continue
+        bucket = totals[slot_code_key(row["slot_code"])]
+        bucket["forecast"] += row["forecast_views"]
+        bucket["booked"] += row["booked_views"]
+        bucket["available"] += row["available_views"]
+    slots = []
+    for item in catalog:
+        if item["country"] != country:
+            continue
+        bucket = totals[slot_code_key(item["slot_code"])]
+        slots.append(slot_entry(
+            country=country,
+            slot_code=item["slot_code"],
+            slot_name=item["slot_name"],
+            page=item["page"],
+            pricing_model=item["pricing_model"],
+            cpm_rate=item["cpm_rate"],
+            cpd_rate=item["cpd_rate"],
+            forecast=bucket["forecast"],
+            booked=bucket["booked"],
+            available=bucket["available"],
+            days=days,
+            cpd_booked_days=len(item.get("cpd_booked_service_dates") or []),
+            zone=item.get("zone") or "",
+            dimension=item.get("dimension") or "",
+        ))
+    return slots
+
+
+def inventory_from_sample(req: SponsorshipInventoryRequest, sample_dir: Path) -> list[dict]:
+    """Local-only stand-in for BigQuery: a per-slot daily average, scaled to the plan's days."""
+    country = req.country.lower()
+    path = sample_dir / f"sponsorship_inventory_{country}.psv"
+    if not path.exists():
+        return []
+    days = (req.end_date - req.start_date).days
+    slots = []
+    with path.open(newline="") as handle:
+        for row in csv.DictReader(handle, delimiter="|"):
+            forecast = int(row["daily_forecast"] or 0) * days
+            booked = int(row["daily_booked"] or 0) * days
+            slots.append(slot_entry(
+                country=country,
+                slot_code=row["slot_code"],
+                slot_name=row["slot_name"],
+                page=row["page"],
+                pricing_model=(row["type"] or "CPM").upper(),
+                cpm_rate=float(row["cpm_rate"] or 0),
+                cpd_rate=float(row["cpd_rate"] or 0),
+                forecast=forecast,
+                booked=booked,
+                available=max(forecast - booked, 0),
+                days=days,
+                zone=row.get("zone") or "",
+                dimension=" | ".join(
+                    f"{label}: {row[key]}" for label, key in (("App", "app_dimension"), ("Web", "web_dimension"))
+                    if row.get(key)
+                ),
+            ))
+    return slots
+
+
+@router.post("/api/sponsorship/inventory")
+def sponsorship_inventory(req: SponsorshipInventoryRequest, settings: Settings = Depends(get_settings)):
+    if req.end_date <= req.start_date:
+        raise HTTPException(400, "The end date must be after the start date.")
+    sample_dir = settings.sponsorship_sample_dir
+    if sample_dir:
+        slots, source = inventory_from_sample(req, Path(sample_dir)), "sample"
+    else:
+        slots, source = inventory_from_bigquery(req, settings), "bigquery"
+    # Same rule as the BAU planner: a slot with no rate card price cannot be planned.
+    slots = [slot for slot in slots if slot["cpm_rate"] or slot["cpd_rate"]]
+    if req.marketplace != "both":
+        slots = [slot for slot in slots if slot["marketplace"] == req.marketplace]
+    if req.slot_code:
+        wanted = slot_code_key(req.slot_code)
+        slots = [slot for slot in slots if slot_code_key(slot["slot_code"]) == wanted]
+    return {"source": source, "days": (req.end_date - req.start_date).days, "slots": slots}
+
+
+# ---------------------------------------------------------------------------
+# Saving. A sponsorship plan goes into the same two tables as a BAU plan, with
+# plan_type = "sponsorship" on the run row and one line row per placement.
+# ---------------------------------------------------------------------------
+
+class SponsorshipLine(BaseModel):
+    from_date: date = Field(alias="from")
+    to_date: date = Field(alias="to")
+    page: str
+    category: str = ""
+    zone: str = ""
+    dimension: str = ""
+    marketplace: str = ""
+    slot_code: str = ""
+    slot_name: str
+    buy_type: Literal["CPM", "CPD"]
+    rate: float = Field(ge=0)          # rate card: CPM, or the day rate on a CPD line
+    impressions: int = Field(gt=0)
+    available_views: int = Field(0, ge=0)
+    note: str = ""
+
+
+class SponsorshipPlanRequest(BaseModel):
+    sponsorship_type: Literal["platform", "category"]
+    brands: list[str] = Field(min_length=1)
+    country: str
+    marketplace: Marketplace = "both"
+    comcats: list[str] = Field(default_factory=list)
+    event: str = Field(min_length=1)
+    tier: str = Field(min_length=1)
+    start_date: date
+    end_date: date
+    discount_pct: float = Field(0, ge=0, le=100)
+    currency: str = "USD"
+    lines: list[SponsorshipLine] = Field(min_length=1)
+
+
+PHASE = "Full flight"  # what the BAU planner calls a plan with no phases
+
+
+def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: datetime) -> tuple[dict, list[dict]]:
+    """The media_plan_runs row and media_plan_lines rows for a sponsorship plan.
+
+    Money follows the BAU line convention: `rate`, `net_cpm`, `cost` and `net_amount`
+    are after discount; `gross_cpm` and `gross_amount` are rate card.
+    """
+    if req.end_date <= req.start_date:
+        raise ValueError("The end date must be after the start date.")
+    net_factor = 1 - req.discount_pct / 100
+    brand = ", ".join(req.brands)
+    line_rows = []
+    for index, line in enumerate(req.lines, start=1):
+        if line.to_date <= line.from_date:
+            raise ValueError(f"{line.slot_name}: the end date must be after the start date.")
+        if line.from_date < req.start_date or line.to_date > req.end_date:
+            raise ValueError(f"{line.slot_name}: dates must fall within the plan dates.")
+        days = (line.to_date - line.from_date).days
+        cpd = line.buy_type == "CPD"
+        gross = line.rate * days if cpd else line.impressions / 1000 * line.rate
+        net = gross * net_factor
+        line_rows.append({
+            "plan_code": plan_code,
+            "line_id": index,
+            "from": line.from_date.isoformat(),
+            "to": line.to_date.isoformat(),
+            "country": req.country.lower(),
+            "page": line.page,
+            "asset": line.slot_name,
+            "slot_name": line.slot_name,
+            "days": days,
+            "buy_type": line.buy_type,
+            "rate": round(line.rate * net_factor, 4),
+            "gross_cpm": 0.0 if cpd else float(line.rate),
+            "net_cpm": 0.0 if cpd else round(line.rate * net_factor, 4),
+            "views": line.impressions,
+            "cost": round(net, 2),
+            "gross_amount": round(gross, 2),
+            "net_amount": round(net, 2),
+            "discount_pct": float(req.discount_pct),
+            "phase": PHASE,
+            "brand": brand,
+            "marketplace": line.marketplace,
+            "category": line.category,
+            "zone": line.zone,
+            "dimension": line.dimension,
+            "stype": "reach",
+            "slot_code": line.slot_code,
+            "score": 0.0,
+            "available_views": line.available_views,
+            "historical_ctr": None,
+            "historical_roas": None,
+            "historical_cpm": None,
+            "note": line.note,
+            "manual": True,
+            "locked": False,
+        })
+    gross_total = sum(row["gross_amount"] for row in line_rows)
+    net_total = sum(row["net_amount"] for row in line_rows)
+    run_row = {
+        "plan_code": plan_code,
+        "created_at": created_at.isoformat(timespec="seconds") + "Z",
+        "brand": req.brands[0],
+        "brand_tag": "",
+        "sub_brands": ", ".join(req.brands[1:]),
+        "comcats": ", ".join(req.comcats),
+        "countries": req.country.lower(),
+        "marketplace": req.marketplace,
+        "start_date": req.start_date.isoformat(),
+        "end_date": req.end_date.isoformat(),
+        "budget_usd": round(gross_total, 2),
+        "discount_pct": float(req.discount_pct),
+        "currency": req.currency,
+        "budget_locked": False,
+        "le_code": "",
+        "notes": "",
+        "objective": "sponsorship",
+        "allocated_usd": round(net_total, 2),
+        "remaining_usd": 0.0,
+        "estimated_views": sum(row["views"] for row in line_rows),
+        "line_count": len(line_rows),
+        "plan_link": "",
+        "request_json": req.model_dump_json(by_alias=True),
+        "diagnostics_json": "{}",
+        "plan_type": "sponsorship",
+        "sponsorship_type": req.sponsorship_type,
+        "event": req.event.strip(),
+        "tier": req.tier.strip(),
+    }
+    return run_row, line_rows
+
+
+@router.post("/api/sponsorship/plan")
+def save_sponsorship_plan(req: SponsorshipPlanRequest, settings: Settings = Depends(get_settings)):
+    now = datetime.utcnow()
+    plan_code = f"SP-{now.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6].upper()}"
+    try:
+        run_row, line_rows = build_plan_rows(req, plan_code, now)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    summary = {
+        "plan_code": plan_code,
+        "line_count": len(line_rows),
+        "gross_usd": run_row["budget_usd"],
+        "net_usd": run_row["allocated_usd"],
+    }
+    if settings.sponsorship_sample_dir:
+        # Local copy: there is no BigQuery connection to write to.
+        return {"saved": False, **summary}
+    from bigquery_repository import BigQueryRepository
+
+    BigQueryRepository(settings).save_sponsorship_plan(run_row, line_rows)
+    return {"saved": True, **summary}

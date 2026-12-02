@@ -15,7 +15,7 @@ from urllib.request import urlopen
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from bigquery_repository import BigQueryRepository
@@ -24,9 +24,11 @@ from models import MediaPlanRequest, MediaPlanResponse
 from planner import plan_media, suggest_slots
 from refine import refine_plan_for_roas
 from selection_v2 import plan_media_v2, to_editable_rows
+from sponsorship import router as sponsorship_router
 
 
 app = FastAPI(title="Noon Media Planner API")
+app.include_router(sponsorship_router)
 BRAND_CODES_PATH = Path(__file__).with_name("brand_codes.csv")
 FALLBACK_FX_RATES = {"AED": 3.6725, "SAR": 3.75, "EGP": 50.0}
 FX_CACHE: dict[str, object] = {"expires_at": 0.0, "rates": FALLBACK_FX_RATES.copy()}
@@ -428,8 +430,25 @@ def refresh_regeneration_selection(req: MediaPlanRequest, suggestions: list[dict
 
 
 @app.get("/")
-def index():
+def index(request: Request, settings: Settings = Depends(get_settings)):
+    # Saved BAU plan links are "<app>/?plan=<code>", so a plan link must still open the planner.
+    if request.query_params.get("plan"):
+        return FileResponse("noon_media_planner.html", headers={"Cache-Control": "no-store"})
+    page = Path("landing.html").read_text(encoding="utf-8")
+    if settings.sponsorship_sample_dir:
+        # Local copy has no BigQuery, so its BAU card opens the hosted planner instead.
+        page = page.replace('href="/planner"', f'href="{settings.public_app_url}"')
+    return HTMLResponse(page, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/planner")
+def bau_planner():
     return FileResponse("noon_media_planner.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/sponsorship")
+def sponsorship_planner():
+    return FileResponse("sponsorship.html", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/health")

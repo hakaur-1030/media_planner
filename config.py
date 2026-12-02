@@ -54,6 +54,9 @@ class Settings(BaseSettings):
         "https://bq-test-app-464570346642.europe-west1.run.app/",
         validation_alias="PUBLIC_APP_URL",
     )
+    # Local development only: a folder of sample inventory files that stands in for
+    # BigQuery on the sponsorship picker. Leave empty anywhere BigQuery is reachable.
+    sponsorship_sample_dir: str = Field("", validation_alias="SPONSORSHIP_SAMPLE_DIR")
     historical_lookback_days: int = Field(365, validation_alias="HISTORICAL_LOOKBACK_DAYS")
     min_slot_views: int = Field(1000, validation_alias="MIN_SLOT_VIEWS")
     default_cpm: float = Field(10.0, validation_alias="DEFAULT_CPM")
