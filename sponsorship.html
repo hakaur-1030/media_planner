@@ -501,7 +501,7 @@ function win(slot){
   if(slot.manual) return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,forecast:0,booked:0,available:0};
   return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,
     forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views),
-    bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[]};
+    bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[],cpmRate:slot.cpm_rate,cpdRate:slot.cpd_rate};
 }
 async function loadSlotWindow(slot,from,to){
   const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -512,7 +512,9 @@ async function loadSlotWindow(slot,from,to){
   if(!live) throw new Error('no availability came back for it');
   return {from,to,days:data.days,forecast:live.forecast_views,booked:live.booked_views,
     available:live.status==='available'?Math.floor(live.available_views):0,
-    bookedDays:live.cpd_booked_days||0,bookedDates:live.cpd_booked_dates||[]};
+    bookedDays:live.cpd_booked_days||0,bookedDates:live.cpd_booked_dates||[],
+    // The rate card is by date, so a slot on its own dates carries the rate for those dates.
+    cpmRate:live.cpm_rate,cpdRate:live.cpd_rate};
 }
 function pick(key){
   S.picked.add(key);
@@ -577,9 +579,11 @@ function lineCost(slot,impressions,days){
 const money=v=>'$'+num(v);
 const netFactor=()=>Math.max(1-S.discount/100,0);
 function planLines(){
-  const lines=S.slots.filter(s=>S.picked.has(s.slot_key)).map(slot=>{
-    const impressions=S.alloc.get(slot.slot_key)||0;
-    const w=win(slot);
+  const lines=S.slots.filter(s=>S.picked.has(s.slot_key)).map(picked=>{
+    const impressions=S.alloc.get(picked.slot_key)||0;
+    const w=win(picked);
+    // Price the line at the rate for its own dates, not the plan window's.
+    const slot={...picked,cpm_rate:w.cpmRate,cpd_rate:w.cpdRate};
     // No impressions means the line is not bookable yet, so it adds nothing to the totals.
     const gross=impressions?lineCost(slot,impressions,w.days):0;
     return {slot,impressions,w,gross,net:gross*netFactor()};
