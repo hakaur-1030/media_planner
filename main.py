@@ -10,12 +10,13 @@ from uuid import uuid4
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import urlopen
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from bigquery_repository import BigQueryRepository
@@ -432,7 +433,11 @@ def refresh_regeneration_selection(req: MediaPlanRequest, suggestions: list[dict
 @app.get("/")
 def index(request: Request, settings: Settings = Depends(get_settings)):
     # Saved BAU plan links are "<app>/?plan=<code>", so a plan link must still open the planner.
-    if request.query_params.get("plan"):
+    plan = (request.query_params.get("plan") or "").strip()
+    if plan.upper().startswith("SP-"):
+        # A sponsorship plan code opened on the root address belongs to the sponsorship tool.
+        return RedirectResponse(f"/sponsorship?plan={quote(plan)}")
+    if plan:
         return FileResponse("noon_media_planner.html", headers={"Cache-Control": "no-store"})
     page = Path("landing.html").read_text(encoding="utf-8")
     if settings.sponsorship_sample_dir:

@@ -146,6 +146,7 @@
       <button class="btn" onclick="nav(2)">← Edit slots</button>
       <button class="btn ghost" id="xlsxBtn" onclick="downloadPlanXlsx()">Download Excel</button>
       <button class="btn ghost" id="copyBtn" onclick="copyPlanForSheets()">Copy for Google Sheets</button>
+      <button class="btn ghost" id="linkBtn" onclick="copyPlanLink()" style="display:none">Copy plan link</button>
       <button class="btn pri" id="saveBtn" onclick="savePlan()">Save plan</button>
     </div>
   </div>
@@ -768,7 +769,7 @@ function fmtCell(value,type){
   return num(value);
 }
 
-function goPlan(){
+function goPlan(keepPlanCode){
   if(!S.loadedFor){goSlots();return;}
   renderAdded();
   if($('createBtn').disabled){nav(2);$('createNote').scrollIntoView({block:'center'});return;}
@@ -790,9 +791,10 @@ function goPlan(){
     <tbody>${model.groups[0].rows.map((r,i)=>row(withZone(r,model.zones[i]))).join('')}${row(withZone(model.grand,null),'total-row')}</tbody></table>`;
   $('finalTotal').textContent=fmtCell(model.grand[model.columns.findIndex(c=>c.label==='Net $')],'usd');
   $('finalFootnote').textContent=model.footnote;
-  // The plan may have changed since the last save, so saving is open again.
+  // The plan may have changed since the last save, so saving is open again. A plan that
+  // was just reopened from its link keeps its code until it is changed and saved again.
   $('saveBtn').disabled=false;$('saveBtn').textContent='Save plan';
-  $('saveNote').classList.remove('show');
+  if(!keepPlanCode){$('saveNote').classList.remove('show');setPlanCode('');}
   nav(3);
 }
 
@@ -822,12 +824,83 @@ async function savePlan(){
     const data=await res.json();
     if(!res.ok) throw new Error(data?.detail?.message||(typeof data?.detail==='string'?data.detail:'')||data?.message||'HTTP '+res.status);
     const size=data.line_count+' lines, '+money(data.net_usd)+' net';
-    if(data.saved){show('Saved as '+data.plan_code+': '+size+'.');btn.textContent='Saved';}
-    else{show('Local copy: nothing was written, because this machine has no BigQuery connection. The plan passed all checks ('+size+') and would be saved as a sponsorship plan.');btn.disabled=false;btn.textContent='Save plan';}
+    setPlanCode(data.plan_code);
+    show('Saved as '+data.plan_code+': '+size+'. Plan link: '+planLink()+(data.local?' (local copy: kept on this machine, not in BigQuery)':''));
+    btn.textContent='Saved';
   }catch(error){
     show('The plan was not saved: '+(error.message||error),true);
     btn.disabled=false;btn.textContent='Save plan';
   }
+}
+
+/* ---------- Plan link: reopen a saved plan in this tool ---------- */
+const planLink=()=>location.origin+'/sponsorship?plan='+encodeURIComponent(S.planCode);
+function setPlanCode(code){
+  S.planCode=code||'';
+  $('linkBtn').style.display=S.planCode?'':'none';
+  // Keep the address bar on the plan's own link, so copying the URL also works.
+  history.replaceState(null,'',S.planCode?'/sponsorship?plan='+encodeURIComponent(S.planCode):'/sponsorship');
+}
+async function copyPlanLink(){
+  try{await navigator.clipboard.writeText(planLink());$('linkBtn').textContent='Link copied';}
+  catch(e){$('linkBtn').textContent='Copy failed';}
+  setTimeout(()=>{$('linkBtn').textContent='Copy plan link';},1800);
+}
+// Opened as /sponsorship?plan=SP-...: put the saved inputs back, re-read today's
+// availability for them, and land on the plan page.
+async function loadPlanFromUrl(){
+  const code=(new URLSearchParams(location.search).get('plan')||'').trim();
+  if(!code) return;
+  let saved;
+  try{
+    const res=await fetch('/api/sponsorship/plan/'+encodeURIComponent(code));
+    const data=await res.json();
+    if(!res.ok) throw new Error(data?.detail?.message||(typeof data?.detail==='string'?data.detail:'')||data?.message||'HTTP '+res.status);
+    saved=data;
+  }catch(error){
+    showWarning('Could not open plan '+code+': '+(error.message||error));
+    return;
+  }
+  const req=saved.request;
+  setType(req.sponsorship_type);
+  S.brands=[...req.brands];renderBrandChips();
+  setCountry(String(req.country).toLowerCase());
+  setMarketplace(req.marketplace||'both');
+  S.comcats=[...(req.comcats||[])];renderComcats();
+  $('eventName').value=req.event;$('tierName').value=req.tier;
+  $('startDate').value=req.start_date;$('endDate').value=req.end_date;
+  S.discount=Number(req.discount_pct)||0;$('discountPct').value=S.discount;
+  S.picked.clear();S.pages.clear();S.logo={daily:0,cpm:0};
+  await goSlots();
+  if(!S.loadedFor) return;  // availability failed to load; the warning is already showing
+  const changed=[];
+  for(const line of req.lines){
+    const ownDates=line.from!==req.start_date||line.to!==req.end_date;
+    if(!line.slot_code){
+      // The hand-filled logo line: daily impressions are the saved total over its days.
+      const days=daysBetween(line.from,line.to);
+      S.logo={daily:Math.round(line.impressions/days),cpm:Number(line.rate)||0};
+      if(ownDates) S.dates.set(LOGO_KEY,{from:line.from,to:line.to,days,forecast:0,booked:0,available:0});
+      continue;
+    }
+    const slot=S.slots.find(s=>s.slot_code===line.slot_code);
+    if(!slot||slot.status!=='available'){changed.push(line.slot_name+' is no longer open to book and was left out');continue;}
+    if(ownDates){
+      try{S.dates.set(slot.slot_key,await loadSlotWindow(slot,line.from,line.to));}
+      catch(error){changed.push(line.slot_name+' was put back on the plan dates (its own dates could not be loaded)');}
+    }
+    const available=win(slot).available;
+    if(line.impressions>available) changed.push(line.slot_name+' was cut to '+num(available)+' impressions, all that is available now');
+    S.picked.add(slot.slot_key);
+    S.alloc.set(slot.slot_key,Math.min(line.impressions,available));
+  }
+  refresh();
+  goPlan(true);
+  setPlanCode(saved.plan_code);
+  const note=$('saveNote');
+  note.textContent='Opened '+saved.plan_code+' against today\'s availability.'+(changed.length?' Changed since it was saved: '+changed.join('; ')+'.':'')+' Saving again creates a new plan code.';
+  note.style.cssText='margin:0 0 12px';
+  note.classList.add('show');
 }
 
 async function downloadPlanXlsx(){
@@ -898,6 +971,7 @@ async function copyPlanForSheets(){
 }
 
 renderComcats();
+loadPlanFromUrl();
 </script>
 </body>
 </html>

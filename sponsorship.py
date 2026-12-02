@@ -7,6 +7,8 @@ capacity, and impressions still available after existing bookings.
 from __future__ import annotations
 
 import csv
+import json
+import re
 from collections import defaultdict
 from datetime import date, datetime
 from pathlib import Path
@@ -210,7 +212,8 @@ class SponsorshipPlanRequest(BaseModel):
 PHASE = "Full flight"  # what the BAU planner calls a plan with no phases
 
 
-def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: datetime) -> tuple[dict, list[dict]]:
+def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: datetime,
+                    plan_link: str = "") -> tuple[dict, list[dict]]:
     """The media_plan_runs row and media_plan_lines rows for a sponsorship plan.
 
     Money follows the BAU line convention: `rate`, `net_cpm`, `cost` and `net_amount`
@@ -290,7 +293,7 @@ def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: dat
         "remaining_usd": 0.0,
         "estimated_views": sum(row["views"] for row in line_rows),
         "line_count": len(line_rows),
-        "plan_link": "",
+        "plan_link": plan_link,
         "request_json": req.model_dump_json(by_alias=True),
         "diagnostics_json": "{}",
         "plan_type": "sponsorship",
@@ -301,12 +304,22 @@ def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: dat
     return run_row, line_rows
 
 
+def plan_link_for(settings: Settings, plan_code: str) -> str:
+    base = settings.public_app_url.strip().rstrip("/")
+    return f"{base}/sponsorship?plan={plan_code}" if base else ""
+
+
+def local_plan_path(sample_dir: str, plan_code: str) -> Path:
+    # Local copy only: saved plans are kept as files so save and reopen can be tried without BigQuery.
+    return Path(sample_dir) / "saved_plans" / f"{plan_code}.json"
+
+
 @router.post("/api/sponsorship/plan")
 def save_sponsorship_plan(req: SponsorshipPlanRequest, settings: Settings = Depends(get_settings)):
     now = datetime.utcnow()
     plan_code = f"SP-{now.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6].upper()}"
     try:
-        run_row, line_rows = build_plan_rows(req, plan_code, now)
+        run_row, line_rows = build_plan_rows(req, plan_code, now, plan_link_for(settings, plan_code))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     summary = {
@@ -316,9 +329,29 @@ def save_sponsorship_plan(req: SponsorshipPlanRequest, settings: Settings = Depe
         "net_usd": run_row["allocated_usd"],
     }
     if settings.sponsorship_sample_dir:
-        # Local copy: there is no BigQuery connection to write to.
-        return {"saved": False, **summary}
+        path = local_plan_path(settings.sponsorship_sample_dir, plan_code)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(run_row["request_json"], encoding="utf-8")
+        return {"saved": True, "local": True, **summary}
     from bigquery_repository import BigQueryRepository
 
     BigQueryRepository(settings).save_sponsorship_plan(run_row, line_rows)
-    return {"saved": True, **summary}
+    return {"saved": True, "local": False, **summary}
+
+
+@router.get("/api/sponsorship/plan/{plan_code}")
+def get_sponsorship_plan(plan_code: str, settings: Settings = Depends(get_settings)):
+    """The saved inputs of a sponsorship plan, so the tool can reopen it from its link."""
+    code = plan_code.strip().upper()
+    if not re.fullmatch(r"SP-[A-Z0-9-]{1,40}", code):
+        raise HTTPException(404, "That is not a sponsorship plan code.")
+    if settings.sponsorship_sample_dir:
+        path = local_plan_path(settings.sponsorship_sample_dir, code)
+        request_json = path.read_text(encoding="utf-8") if path.exists() else None
+    else:
+        from bigquery_repository import BigQueryRepository
+
+        request_json = BigQueryRepository(settings).get_sponsorship_plan_request(code)
+    if not request_json:
+        raise HTTPException(404, f"No sponsorship plan found for {code}.")
+    return {"plan_code": code, "request": json.loads(request_json)}

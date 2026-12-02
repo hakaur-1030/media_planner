@@ -1394,6 +1394,20 @@ class BigQueryRepository:
         if run_errors:
             raise RuntimeError(f"BigQuery failed to write media_plan_runs: {run_errors}")
 
+    def get_sponsorship_plan_request(self, plan_code: str) -> str | None:
+        """The request_json a sponsorship plan was saved with, or None if there is no such plan."""
+        rows = self._query_records(
+            f"""
+            SELECT request_json
+            FROM `{self.settings.plan_runs_table}`
+            WHERE UPPER(plan_code) = UPPER(@plan_code) AND plan_type = 'sponsorship'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            [bigquery.ScalarQueryParameter("plan_code", "STRING", plan_code)],
+        )
+        return rows[0].get("request_json") if rows else None
+
     def get_saved_plan(self, reference: str) -> dict | None:
         lookup = (reference or "").strip()
         if not lookup:
