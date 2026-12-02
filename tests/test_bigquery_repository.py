@@ -191,6 +191,65 @@ class RateCardTest(unittest.TestCase):
 
         self.assertEqual(rates[("sa", "noon_sa_home_page_hp_sfu1")]["cpm_rate_schedule"], {"2026-11-28": 11.0})
 
+    def test_daily_rate_card_covers_q1_2027_and_a_flight_crossing_new_year(self):
+        repo = object.__new__(BigQueryRepository)
+        repo.settings = SimpleNamespace(
+            slot_rate_card_table="project.dataset.rate_card_legacy",
+            slot_rate_card_q4_2026_table="project.dataset.rate_card_q4_2026",
+        )
+        slot = "noon_ae_home_page_hp_sfu1"
+        days = [date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2)]
+        repo._table_records_for_window = Mock(return_value=[
+            {"slot": slot, "date": day.isoformat(), "country": "ae", "type": "CPM", "rate": 20 if day.year == 2026 else 14}
+            for day in days
+        ])
+
+        rates, _ = repo._fetch_rate_card_map(days[0], days[-1])
+
+        # One read of the daily card for the whole flight, not a switch to the old card on 1 Jan.
+        repo._table_records_for_window.assert_called_once()
+        self.assertEqual(repo._table_records_for_window.call_args.args[:3],
+                         ("project.dataset.rate_card_q4_2026", days[0], days[-1]))
+        meta = rates[("ae", slot)]
+        self.assertEqual(meta["cpm_rate_schedule"]["2027-01-02"], 14.0)
+        self.assertEqual(meta["cpm_daily_rate_window"], {"start": "2026-10-01", "end": "2027-03-31"})
+        self.assertTrue(rate_available_for_window(meta, "CPM", days[0], days[-1]))
+        # A 2027 day with no rate of its own is not priced from another day.
+        self.assertFalse(rate_available_for_window(meta, "CPM", days[0], date(2027, 1, 3)))
+
+    def test_sponsorship_catalog_is_priced_for_a_2027_flight(self):
+        # The sponsorship flow reads the catalogue with enforce_eligibility=False.
+        repo = object.__new__(BigQueryRepository)
+        repo.settings = SimpleNamespace(
+            slot_data_table="project.dataset.slot_data",
+            booking_table="project.dataset.bookings",
+            slot_rate_card_table="project.dataset.rate_card_legacy",
+            slot_rate_card_q4_2026_table="project.dataset.rate_card_q4_2026",
+        )
+        slot = "noon_ae_home_page_hp_hero_banner_11"
+        repo._query_records = Mock(return_value=[
+            {"slot": slot, "slot_name": "Hero Banner 11", "country": "ae", "category": "home_page", "type": "CPM"},
+        ])
+
+        def window_rows(table_id, start, end, *_aliases):
+            if table_id != "project.dataset.rate_card_q4_2026":
+                return []
+            return [
+                {"slot": slot, "date": (start + timedelta(days=offset)).isoformat(), "country": "ae", "type": "cpm", "rate": 14}
+                for offset in range((end - start).days + 1)
+            ]
+
+        repo._table_records_for_window = Mock(side_effect=window_rows)
+        req = MediaPlanRequest.model_validate({
+            "brand": "sponsorship", "countries": ["ae"], "start_date": date(2027, 1, 10),
+            "end_date": date(2027, 1, 20), "budget": 0, "currency": "USD", "objective": "visibility",
+        })
+
+        catalog = repo.fetch_slot_catalog(req, enforce_eligibility=False)
+
+        self.assertEqual([(item["slot_code"], item["cpm_rate"], item["rate_available"]) for item in catalog],
+                         [(slot, 14.0, True)])
+
     def test_maps_egypt_country_alias_and_country_prefixed_slot_code(self):
         repo = object.__new__(BigQueryRepository)
         repo.settings = SimpleNamespace(

@@ -133,6 +133,8 @@ td.mono{font-family:var(--mono);font-size:11px}
 .req-input{width:96px;padding:6px 8px;border:1px solid var(--border);border-radius:var(--r-sm);font:inherit;font-size:13px;text-align:right;font-variant-numeric:tabular-nums;background:var(--surface);color:var(--text);outline:none}
 .req-input:focus{border-color:var(--noon);box-shadow:0 0 0 3px rgba(255,207,51,.2)}
 .req-input.capped{border-color:var(--red-text)}
+.req-input.missing{border-color:var(--red-text);background:var(--red-bg)}
+.req-input.missing::placeholder{color:var(--red-text)}
 .cap-note{font-size:11px;color:var(--red-text);margin-top:3px}
 .slot-table tr.total-row td{background:#f7f6f2;border-top:1px solid var(--border)}
 .plan-table{min-width:1900px}

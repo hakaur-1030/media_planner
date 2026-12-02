@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Noon Ads — Sponsorship Plan</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
-<link href="/static/planner_base.css?v=4" rel="stylesheet"/>
+<link href="/static/planner_base.css?v=5" rel="stylesheet"/>
 </head>
 <body>
 <div class="shell">
@@ -129,6 +129,7 @@
   </div>
 
   <div class="hint-bar" id="createNote"></div>
+  <div class="brand-helper" style="margin-top:10px;text-align:right">Before creating the plan, make sure every added slot has its impressions filled in and none is zero.</div>
   <div class="btn-row">
     <button class="btn" onclick="nav(1)">← Back</button>
     <button class="btn pri" id="createBtn" onclick="goPlan()">Create plan →</button>
@@ -453,7 +454,7 @@ function renderPageBlocks(){
         </div>
       </div>
       <div class="tbl-container"><table class="slot-table">
-        <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Available impressions</th><th class="num">Required impressions</th></tr></thead>
+        <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Available impressions</th></tr></thead>
         <tbody>${slots.map(s=>{
           const on=S.picked.has(s.slot_key);
           const w=win(s);
@@ -466,7 +467,6 @@ function renderPageBlocks(){
             <td class="num">${num(w.forecast)}</td>
             <td class="num">${num(w.booked)}</td>
             <td class="num"><strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div></td>
-            <td class="num"><input class="req-input${S.capped===s.slot_key?' capped':''}" type="text" inputmode="numeric" placeholder="0" value="${S.alloc.get(s.slot_key)||''}" aria-label="Required impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}</td>
           </tr>`;
         }).join('')}${closed.map(s=>`<tr class="closed">
             <td><input type="checkbox" disabled aria-label="${escapeHtml(s.slot_name)} cannot be booked"/></td>
@@ -476,7 +476,6 @@ function renderPageBlocks(){
             <td class="num">${s.forecast_views?num(s.forecast_views):'–'}</td>
             <td class="num">${s.forecast_views?num(s.booked_views):'–'}</td>
             <td class="num"><span class="badge b-closed">${s.status==='fully_booked'?'Fully booked':'No forecast'}</span></td>
-            <td class="num">–</td>
           </tr>`).join('')}</tbody>
       </table></div>
     </div>`;
@@ -514,25 +513,23 @@ function focusRequired(containerId,key){
   input.focus();
   input.setSelectionRange(input.value.length,input.value.length);
 }
+// The page table only adds or removes slots. Impressions are entered in Added slots.
 $('pageBlocks').addEventListener('click',e=>{
-  if(e.target.closest('.req-input')) return;
   const block=e.target.closest('[data-block]');
   if(!block) return;
   const page=block.dataset.block;
   const allButton=e.target.closest('[data-all]');
-  let focusKey='';
   if(allButton){
     S.slots.filter(s=>s.page===page&&s.status==='available').forEach(s=>allButton.dataset.all==='1'?pick(s.slot_key):unpick(s.slot_key));
   }else{
     const key=e.target.closest('tr[data-slot]')?.dataset.slot;
     if(!key) return;
-    if(S.picked.has(key)) unpick(key); else{pick(key);focusKey=key;}
+    if(S.picked.has(key)) unpick(key); else pick(key);
   }
   refresh();
-  if(focusKey) focusRequired('pageBlocks',focusKey);
 });
-// Typing a number adds the slot; the number can never exceed what is available.
-// The same handler serves the page table and the Added slots table.
+// Impressions typed in Added slots can never exceed what is available. The logo line's
+// two inputs live in the page area and come through the same handler.
 function onRequiredInput(e){
   if(e.target.id==='logoDaily'||e.target.id==='logoCpm'){
     S.logo.daily=parseInt($('logoDaily').value.replace(/\D/g,''),10)||0;
@@ -549,7 +546,7 @@ function onRequiredInput(e){
   let value=parseInt(e.target.value.replace(/\D/g,''),10)||0;
   S.capped=value>limit?key:(S.capped===key?'':S.capped);
   value=Math.min(value,limit);
-  if(value>0){S.picked.add(key);S.alloc.set(key,value);}
+  if(value>0) S.alloc.set(key,value);
   else S.alloc.delete(key);
   refresh();
   focusRequired(e.currentTarget.id,key);
@@ -588,7 +585,7 @@ function setDiscount(){
 function renderAdded(){
   const lines=planLines();
   if(!lines.length){
-    $('addedSlots').innerHTML='<div class="empty">No slots added yet. Tick a slot above or type its required impressions.</div>';
+    $('addedSlots').innerHTML='<div class="empty">No slots added yet. Tick a slot above, then enter its impressions here.</div>';
   }else{
     const total=lines.reduce((sum,l)=>sum+l.impressions,0);
     const gross=lines.reduce((sum,l)=>sum+l.gross,0);
@@ -606,7 +603,7 @@ function renderAdded(){
         <td><input class="date-input" type="date" data-date="to" value="${w.to}" min="${planFrom}" max="${planTo}" aria-label="End date for ${escapeHtml(s.slot_name)}"/></td>
         <td class="num">${w.days}</td>
         <td class="num">${s.manual?'–':num(w.available)}</td>
-        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:`<input class="req-input${S.capped===s.slot_key||!impressions?' capped':''}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
+        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
         <td class="num">${impressions&&w.available?Math.round(impressions/w.available*100)+'%':'–'}</td>
         <td class="num">${impressions?money(gross):'–'}</td>
         <td class="num">${impressions?money(net):'–'}</td>
@@ -616,7 +613,7 @@ function renderAdded(){
       </tbody></table></div>`;
   }
   const missing=lines.filter(l=>!l.impressions).length;
-  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':missing?`${missing} added slot${missing===1?' has':'s have'} no required impressions yet.`:'';
+  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':missing?`${missing} added slot${missing===1?' has':'s have'} no impressions yet (marked in red). Fill ${missing===1?'it':'them'} in to create the plan.`:'';
   $('createNote').textContent=note;
   $('createNote').classList.toggle('show',Boolean(note));
   $('createBtn').disabled=Boolean(note);

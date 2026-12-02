@@ -330,6 +330,17 @@ def pricing_options_for_type(pricing_model: str) -> list[str]:
     return [normalize_pricing_model(pricing_model)]
 
 
+# The daily rate card table ("rate_card_Q4") holds one rate per slot per day.
+# It started as Q4 2026 and was extended with Q1 2027 in the same table, so the
+# code still calls this mode "q4". Move the end date when later months are loaded.
+DAILY_RATE_CARD_START = date(2026, 10, 1)
+DAILY_RATE_CARD_END = date(2027, 3, 31)
+DAILY_RATE_CARD_WINDOW = {
+    "start": DAILY_RATE_CARD_START.isoformat(),
+    "end": DAILY_RATE_CARD_END.isoformat(),
+}
+
+
 def rate_available_for_window(rate_meta: dict, pricing_model: str, start: date, end: date) -> bool:
     """Return whether an official rate exists for every required service date."""
     model = normalize_pricing_model(pricing_model)
@@ -469,7 +480,7 @@ class BigQueryRepository:
         q4_table = getattr(self.settings, "slot_rate_card_q4_2026_table", "")
 
         def rate_card_mode(value: date) -> str:
-            if value.year == 2026 and value.month in {10, 11, 12}:
+            if DAILY_RATE_CARD_START <= value <= DAILY_RATE_CARD_END:
                 return "q4"
             if value.month in {7, 8, 9}:
                 return "q3"
@@ -575,7 +586,7 @@ class BigQueryRepository:
                             cpm_rate,
                         )
                         if rate_card_mode == "q4":
-                            target_slot["cpm_daily_rate_window"] = {"start": "2026-10-01", "end": "2026-12-31"}
+                            target_slot["cpm_daily_rate_window"] = dict(DAILY_RATE_CARD_WINDOW)
                 if cpd_rate > 0:
                     target_slot["cpd_rates"].append(cpd_rate)
                     if rate_card_mode == "q3":
@@ -587,7 +598,7 @@ class BigQueryRepository:
                             cpd_rate,
                         )
                         if rate_card_mode == "q4":
-                            target_slot["cpd_daily_rate_window"] = {"start": "2026-10-01", "end": "2026-12-31"}
+                            target_slot["cpd_daily_rate_window"] = dict(DAILY_RATE_CARD_WINDOW)
                 if country:
                     target_country_slot = by_country_slot[(country, slot_key)]
                     if rate_card_mode == "q4_legacy_fallback" and target_country_slot["q4_slot_present"]:
@@ -605,7 +616,7 @@ class BigQueryRepository:
                                 cpm_rate,
                             )
                             if rate_card_mode == "q4":
-                                target_country_slot["cpm_daily_rate_window"] = {"start": "2026-10-01", "end": "2026-12-31"}
+                                target_country_slot["cpm_daily_rate_window"] = dict(DAILY_RATE_CARD_WINDOW)
                     if cpd_rate > 0:
                         target_country_slot["cpd_rates"].append(cpd_rate)
                         if rate_card_mode == "q3":
@@ -617,7 +628,7 @@ class BigQueryRepository:
                                 cpd_rate,
                             )
                             if rate_card_mode == "q4":
-                                target_country_slot["cpd_daily_rate_window"] = {"start": "2026-10-01", "end": "2026-12-31"}
+                                target_country_slot["cpd_daily_rate_window"] = dict(DAILY_RATE_CARD_WINDOW)
 
         def finalize(raw_map: dict) -> dict:
             finalized = {}
