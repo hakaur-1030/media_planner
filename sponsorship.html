@@ -145,6 +145,7 @@
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="btn" onclick="nav(2)">← Edit slots</button>
+      <button class="btn ghost" id="pdfBtn" onclick="openPlanPdf()">Download PDF</button>
       <button class="btn ghost" id="xlsxBtn" onclick="downloadPlanXlsx()">Download Excel</button>
       <button class="btn ghost" id="copyBtn" onclick="copyPlanForSheets()">Copy for Google Sheets</button>
       <button class="btn ghost" id="linkBtn" onclick="copyPlanLink()" style="display:none">Copy plan link</button>
@@ -926,6 +927,87 @@ async function loadPlanFromUrl(){
   note.textContent='Opened '+saved.plan_code+' against today\'s availability.'+(changed.length?' Changed since it was saved: '+changed.join('; ')+'.':'')+' Saving again creates a new plan code.';
   note.style.cssText='margin:0 0 12px';
   note.classList.add('show');
+}
+
+// PDF: a print-ready page built from the same model as the Excel file, opened in a new
+// tab. "Download PDF" there is the browser's own Save as PDF, as in the BAU planner.
+function openPlanPdf(){
+  const model=planModel();
+  const esc=escapeHtml;
+  const cols=model.columns;
+  const cell=(v,i,strong)=>{
+    const text=fmtCell(v,cols[i].type);
+    return `<td class="${isNum(cols[i].type)?'n':''}">${strong&&text?`<strong>${text}</strong>`:text}</td>`;
+  };
+  const rows=model.groups[0].rows.map(r=>`<tr>${r.map((v,i)=>cell(v,i)).join('')}</tr>`).join('');
+  const grand=`<tr class="grand">${model.grand.map((v,i)=>cell(v,i,true)).join('')}</tr>`;
+  const kpis=model.metrics.map(([label,value,type,note])=>
+    `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${type==='cur'?num(value):fmtCell(value,type)}</div><div class="kn">${esc(note)}</div></div>`).join('');
+  const meta=model.meta.map(([k,v])=>`<div class="ml">${esc(k)}</div><div class="mv">${esc(v)}</div>`).join('');
+  const win=window.open('','_blank','width=1400,height=900');
+  if(!win){alert('The PDF page was blocked by the browser. Allow pop-ups for this site and try again.');return;}
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(model.title)}</title><style>
+    *{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-sizing:border-box}
+    @page{size:A3 landscape;margin:0}
+    body{margin:0;font-family:'DM Sans',Arial,sans-serif;color:#141821;background:#E6EAF1}
+    .actions{position:sticky;top:0;z-index:5;display:flex;justify-content:flex-end;gap:8px;padding:10px 12mm;background:#fff;border-bottom:1px solid #E1E5EC}
+    .actions button{border:1px solid #D9DEE7;border-radius:9px;background:#fff;padding:8px 12px;cursor:pointer;font:600 13px 'DM Sans',Arial,sans-serif;color:#141821}
+    .actions button.primary{background:#FFCF33;border-color:#FFCF33}
+    .page{padding-bottom:9mm;min-height:297mm}
+    .head{background:#fff;padding:9mm 12mm 7mm;display:flex;justify-content:space-between;gap:12mm;align-items:flex-start}
+    .logo{height:26px;margin-bottom:10px}
+    .kicker{font-size:9px;letter-spacing:.09em;text-transform:uppercase;color:#5B6472;font-weight:700}
+    h1{font-size:24px;margin:4px 0 4px}
+    .tag{font-size:11px;color:#5B6472;margin:0}
+    .meta{display:grid;grid-template-columns:auto auto;gap:3px 14px;font-size:10px;min-width:260px}
+    .ml{color:#5B6472;font-weight:700}
+    .metrics{background:#1F2633;padding:6mm 12mm}
+    .kpis{display:grid;grid-template-columns:repeat(${model.metrics.length},1fr);gap:10px}
+    .kl{font-size:8px;letter-spacing:.08em;text-transform:uppercase;color:#C8CFDB;font-weight:700}
+    .kv{font-size:19px;font-weight:700;color:#fff;margin:3px 0 2px}
+    .kn{font-size:8.5px;color:#C8CFDB}
+    .body{padding:6mm 12mm 0}
+    .sectitle{font-size:11px;font-weight:700;margin-bottom:6px}
+    .card{background:#fff;border:1px solid #E1E5EC;border-radius:10px;overflow:auto}
+    table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:8px}
+    th{font-size:7px;letter-spacing:.07em;text-transform:uppercase;text-align:left;color:#C8CFDB;background:#1F2633;padding:7px 5px;white-space:nowrap}
+    th.n,td.n{text-align:right}
+    td{padding:5px;vertical-align:top;border-bottom:1px solid #EDF0F4;color:#293040}
+    td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+    tbody tr:nth-child(even) td{background:#FAFBFC}
+    tr.grand td{background:#FFCF33;border:none;padding:8px 5px;color:#141821;font-size:9.5px;white-space:nowrap}
+    .foot{padding:5mm 12mm 0;font-size:7.5px;color:#3A4252;line-height:1.5}
+    @media print{
+      thead{display:table-header-group}
+      tr{break-inside:avoid;page-break-inside:avoid}
+      .actions{display:none}
+      .card{overflow:visible}
+      table{width:100%;min-width:0}
+      td{white-space:nowrap}
+      td:nth-child(5),td:nth-child(7),td:nth-child(8),td:nth-child(9),td:nth-child(20){white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+    }
+  </style></head><body>
+    <div class="actions"><button type="button" onclick="window.close()">Close</button><button class="primary" type="button" onclick="window.print()">Download PDF</button></div>
+    <div class="page">
+      <div class="head">
+        <div>
+          <img class="logo" src="${location.origin}/static/logo.png" alt="noon ads">
+          <div class="kicker">Sponsorship plan${S.planCode?' &middot; '+esc(S.planCode):''}</div>
+          <h1>${esc(model.title)}</h1>
+          <p class="tag">${esc(model.subtitle)}</p>
+        </div>
+        <div class="meta">${meta}</div>
+      </div>
+      <div class="metrics"><div class="kpis">${kpis}</div></div>
+      <div class="body">
+        <div class="sectitle">Placement schedule</div>
+        <div class="card"><table><thead><tr>${cols.map(c=>`<th class="${isNum(c.type)?'n':''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}${grand}</tbody></table></div>
+      </div>
+      <div class="foot">${esc(model.footnote)}</div>
+    </div>
+  </body></html>`);
+  win.document.close();
+  win.focus();
 }
 
 async function downloadPlanXlsx(){
