@@ -225,7 +225,8 @@ class SponsorshipLine(BaseModel):
 
 class SponsorshipPlanRequest(BaseModel):
     sponsorship_type: Literal["platform", "category"]
-    brands: list[str] = Field(min_length=1)
+    # Optional: a plan can be drawn up before the sponsor is known.
+    brands: list[str] = Field(default_factory=list)
     country: str
     marketplace: Marketplace = "both"
     comcats: list[str] = Field(default_factory=list)
@@ -303,7 +304,7 @@ def build_plan_rows(req: SponsorshipPlanRequest, plan_code: str, created_at: dat
     run_row = {
         "plan_code": plan_code,
         "created_at": created_at.isoformat(timespec="seconds") + "Z",
-        "brand": req.brands[0],
+        "brand": req.brands[0] if req.brands else "",
         "brand_tag": "",
         "sub_brands": ", ".join(req.brands[1:]),
         "comcats": ", ".join(req.comcats),

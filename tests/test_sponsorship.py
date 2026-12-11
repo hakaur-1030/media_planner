@@ -80,6 +80,13 @@ class SponsorshipSaveTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_plan_rows(outside, "SP-TEST", datetime(2026, 12, 1))
 
+    def test_brand_and_comcat_can_be_left_out(self):
+        run_row, line_rows = build_plan_rows(plan_request(brands=[], comcats=[]), "SP-TEST", datetime(2026, 12, 1))
+        self.assertEqual("", run_row["brand"])
+        self.assertEqual("", run_row["sub_brands"])
+        self.assertEqual("", run_row["comcats"])
+        self.assertEqual({""}, {row["brand"] for row in line_rows})
+
 
 def entry(pricing_model, **overrides):
     values = dict(country="ae", slot_code="slot", slot_name="Slot", page="home_page", pricing_model=pricing_model,

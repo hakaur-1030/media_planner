@@ -41,12 +41,12 @@
     <div class="card-hd">Brand Details</div>
     <div class="fg fg-3">
       <div class="field">
-        <label>Brand code</label>
+        <label>Brand code (optional)</label>
         <div class="brand-search-wrap">
           <input id="brandSearch" type="text" placeholder="Search brand code or type a brand" autocomplete="off" oninput="onBrandSearch()" onfocus="onBrandSearch()"/>
           <div class="brand-results" id="brandResults"></div>
         </div>
-        <div class="brand-helper">Type at least 2 characters to search brand codes. Select multiple brands if needed.</div>
+        <div class="brand-helper">Type at least 2 characters to search brand codes. Select multiple brands if needed, or leave it empty when the sponsor is not known yet.</div>
         <div class="pill-group" id="brandChips" style="margin-top:8px"></div>
       </div>
       <div class="field"><label>Country (one per plan)</label>
@@ -66,8 +66,9 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="comcatCard" style="display:none">
     <div class="card-hd">Comcat Selection</div>
+    <div class="brand-helper" style="margin:2px 0 10px">The category pages offered are the ones for these Comcats.</div>
     <div class="pill-group" id="comcatGroup"></div>
   </div>
 
@@ -175,7 +176,7 @@ const COMCATS=[
   'books_media','vg_consoles','watches','stationery_office_supplies','wearables','eyewear','toys','health_nutrition'
 ];
 const S={type:'',brands:[],country:'',marketplace:'both',comcats:[],slots:[],days:0,source:'',
-  loadedFor:'',pages:new Set(),picked:new Set(),alloc:new Map(),dates:new Map(),dateError:'',logo:{daily:0,cpm:0},discount:0,capped:'',brandTimer:null};
+  loadedFor:'',pages:new Set(),picked:new Set(),alloc:new Map(),dates:new Map(),dateError:'',logo:{daily:0,cpm:0},discount:0,capped:'',brandTimer:null,confirmed:new Set(),logoKeys:['__logo__']};
 
 const $=id=>document.getElementById(id);
 function escapeHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -189,7 +190,13 @@ function pageLabel(page){
 function setOn(selector,attr,value){
   document.querySelectorAll(selector).forEach(el=>el.classList.toggle('on',el.dataset[attr]===value));
 }
-function setType(type){S.type=type;setOn('.obj-card','type',type);}
+// Comcat belongs to a category-led plan only. A platform-led plan does not know its category
+// yet: its category pages are planned as Slab A placeholders and confirmed line by line.
+function setType(type){
+  S.type=type;setOn('.obj-card','type',type);
+  if(type!=='category'){S.comcats=[];renderComcats();}
+  $('comcatCard').style.display=type==='category'?'':'none';
+}
 function setCountry(country){S.country=country;setOn('#countryGroup .pill','country',country);}
 function setMarketplace(mk){S.marketplace=mk;setOn('#marketplaceGroup .pill','mk',mk);}
 function renderComcats(){
@@ -240,9 +247,8 @@ function setupProblems(){
   if(!S.brands.length&&typed){S.brands.push(typed);$('brandSearch').value='';renderBrandChips();}
   const missing=[];
   if(!S.type) missing.push('sponsorship type');
-  if(!S.brands.length) missing.push('brand');
   if(!S.country) missing.push('country');
-  if(!S.comcats.length) missing.push('Comcat');
+  if(S.type==='category'&&!S.comcats.length) missing.push('Comcat');
   if(!$('eventName').value.trim()) missing.push('event');
   if(!$('tierName').value.trim()) missing.push('tier');
   if(!$('startDate').value||!$('endDate').value) missing.push('start and end dates');
@@ -276,13 +282,14 @@ async function goSlots(){
       const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},body:signature});
       const data=await res.json();
       if(!res.ok) throw new Error(data?.detail?.message||data?.detail||'Unable to load availability.');
-      S.slots=data.slots;S.days=data.days;S.source=data.source;S.loadedFor=signature;
+      S.slots=withSlab(data.slots);S.days=data.days;S.source=data.source;S.loadedFor=signature;
       // Keep earlier picks only where the slot is still bookable for the new setup.
       const bookable=new Set(S.slots.filter(openToBook).map(s=>s.slot_key));
       S.picked=new Set([...S.picked].filter(key=>bookable.has(key)));
       // Availability changed with the setup, so earlier impression numbers no longer hold.
-      S.alloc.clear();S.dates.clear();S.dateError='';S.capped='';
+      S.alloc.clear();S.dates.clear();S.dateError='';S.capped='';S.logoKeys=[LOGO_KEY];
       // A CPD slot carries no typed number: its impressions are the forecast for the new dates.
+      // (Repeat lines of a slot are dropped above: their dates belonged to the old setup.)
       S.slots.filter(s=>S.picked.has(s.slot_key)&&isCpd(s)&&s.available_views>0).forEach(s=>S.alloc.set(s.slot_key,Math.floor(s.available_views)));
       const pages=new Set(S.slots.filter(openToBook).map(s=>s.page));
       S.pages=new Set([...S.pages].filter(page=>pages.has(page)));
@@ -338,8 +345,64 @@ const isCategoryPage=page=>CATEGORY_PAGES.has(pageKey(page));
 // Category pages show only for the chosen Comcats; platform pages always show.
 function pageAllowed(page){
   if(!isCategoryPage(page)) return true;
+  if(S.confirmed.has(pageKey(page))) return true;
   return S.comcats.some(c=>(COMCAT_PAGES[c]||[]).includes(pageKey(page)));
 }
+/* A platform-led plan with no Comcat does not know its category yet, so its category pages
+   are planned as placeholders: one line per placement on "a Slab A category page". Every
+   Slab A page costs the same for the same placement, so the rate is known; impressions are
+   the median forecast of the Slab A pages (the mean is pulled up by Mobiles alone). The
+   placeholder has no slot code. It is swapped for the real slot once the category is chosen.
+   Which pages are Slab A changes with the rate card (Q4 2026 and Q1 2027 differ), so the list
+   is read off the rates for the dates in hand: Slab A is the pages with the highest ATF day rate. */
+const clpSlot=(s,type)=>s.marketplace==='core'&&s.slot_code.startsWith(`noon_${S.country}_clp_`)&&type.test(s.slot_code)&&isCpd(s)&&s.cpd_rate>0;
+function slabAPages(slots){
+  const atf=slots.filter(s=>!s.placeholder&&clpSlot(s,SLAB_PLACEMENTS[0][2]));
+  const top=Math.max(0,...atf.map(s=>s.cpd_rate));
+  return new Set(atf.filter(s=>s.cpd_rate===top).map(s=>pageKey(s.page)));
+}
+const SLAB_PAGE='Category page (Slab A)';
+// The category-page placements of the rate card (4th and 5th & 6th hero slots are EG only). A slot's type is the tail of its
+// slot code; several positions share one placement and one rate (SFU 1, 2 and 3; ATF and
+// ATF 2). Positions the rate card does not sell (hero banner 4 to 6, mid page, lifestyle
+// spot) are not listed, and a placement with no rate for the dates does not appear.
+const SLAB_PLACEMENTS=[
+  ['atf','Above the fold banner (ATF)',/_atf(_2)?$/],
+  ['hero_2','Hero slider, 2nd slot',/_hero_banner_2$/],
+  ['hero_3','Hero slider, 3rd slot',/_hero_banner_3$/],
+  ['sfu','Second fold unit',/_sfu_?[123]$/],
+  ['brand_carousel','Brand carousel (app only)',/_brand_carousel$/],
+  ['hero_4','Hero slider, 4th slot',/_hero_banner_4$/],
+  ['hero_56','Hero slider, 5th and 6th slots',/_hero_banner_[56]$/],
+  ['hero_7','Hero slider, 7th slot and beyond',/_hero_banner_([7-9]|\d\d)$/]
+];
+const SLAB_NOTE='Category to be confirmed: Slab A rate, median forecast of the Slab A category pages';
+const slabOn=()=>S.type==='platform';
+function slabSlots(slots){
+  const slabA=slabAPages(slots);
+  return SLAB_PLACEMENTS.map(([suffix,label,type])=>{
+    // One placeholder line is one slot of this placement; a page can hold several (SFU 1 to 3).
+    const members=slots.filter(s=>!s.placeholder&&slabA.has(pageKey(s.page))&&clpSlot(s,type)&&s.forecast_views>0)
+      .sort((a,b)=>b.forecast_views-a.forecast_views);
+    if(!members.length) return null;
+    const forecasts=members.map(s=>s.forecast_views);
+    const mid=forecasts.length>>1;
+    const median=Math.floor(forecasts.length%2?forecasts[mid]:(forecasts[mid-1]+forecasts[mid])/2);
+    // The Slab A rate: one rate per placement (the commonest, should a slot ever differ).
+    const counts=new Map();
+    members.forEach(s=>counts.set(s.cpd_rate,(counts.get(s.cpd_rate)||0)+1));
+    const rate=[...counts].sort((a,b)=>b[1]-a[1]||a[0]-b[0])[0][0];
+    return {slot_key:S.country+'|__slab_a__'+suffix,country:S.country,slot_code:'',slot_name:label+' · category to be confirmed',
+      page:SLAB_PAGE,category:'Slab A',zone:'',dimension:members[0].dimension||'',marketplace:'core',pricing_model:'CPD',
+      cpm_rate:0,cpd_rate:rate,forecast_views:median,booked_views:0,available_views:median,cpd_booked_days:0,cpd_booked_dates:[],
+      status:'available',placeholder:suffix,members,low:forecasts[forecasts.length-1],high:forecasts[0],
+      count:members.length,pages:new Set(members.map(s=>pageKey(s.page))).size,free:members.filter(s=>s.status==='available').length};
+  }).filter(Boolean);
+}
+const withSlab=slots=>{const real=slots.filter(s=>!s.placeholder);return slabOn()?[...real,...slabSlots(real)]:real;};
+const slabRange=w=>`median of ${w.count} slot${w.count===1?'':'s'} on ${w.pages} Slab A page${w.pages===1?'':'s'} · ${num(w.low/w.days)} to ${num(w.high/w.days)} a day`;
+const slotShort=s=>s.slot_name.includes(' - ')?s.slot_name.split(' - ').pop():s.slot_name;
+const lineNote=s=>s.manual?'Logo integration: impressions and CPM entered by hand':s.placeholder?SLAB_NOTE:'';
 function pageStats(){
   const stats=new Map();
   for(const slot of S.slots){
@@ -359,7 +422,7 @@ function rateText(slot){
 }
 
 function renderSlotsStep(){
-  $('planTitle').textContent=`${S.brands.join(', ')} × ${$('eventName').value.trim()}`;
+  $('planTitle').textContent=[S.brands.join(', '),$('eventName').value.trim()].filter(Boolean).join(' × ');
   $('planSub').textContent=[
     $('tierName').value.trim(),
     S.type==='platform'?'Platform-led':'Category-led',
@@ -367,12 +430,14 @@ function renderSlotsStep(){
     S.marketplace==='both'?'Core + Supermall':pageLabel(S.marketplace),
     S.comcats.map(c=>c.replace(/_/g,' ')).join(', '),
     `${$('startDate').value} to ${$('endDate').value} (${S.days} day${S.days===1?'':'s'})`
-  ].join(' · ');
+  ].filter(Boolean).join(' · ');
+  // Placeholders exist only while the plan has no Comcat.
+  S.slots=withSlab(S.slots);
   $('sampleBanner').style.display=S.source==='sample'?'block':'none';
   // Drop pages and slots that the current Comcats no longer cover.
   S.pages=new Set([...S.pages].filter(pageAllowed));
   const kept=new Set(S.slots.filter(s=>pageAllowed(s.page)).map(s=>s.slot_key));
-  S.picked=new Set([...S.picked].filter(key=>kept.has(key)));
+  S.picked=new Set([...S.picked].filter(key=>kept.has(baseKey(key))));
   refresh();
 }
 
@@ -384,18 +449,18 @@ function renderPagePicker(){
   const shown=open.filter(matchesQuery);
   const closedPages=all.filter(p=>!p.open.length&&matchesQuery(p));
   const pill=p=>`<div class="pill${S.pages.has(p.page)?' on':''}" data-page="${escapeHtml(p.page)}">${escapeHtml(pageLabel(p.page))}<span class="pill-count">${p.open.length}${added(p)?` · ${added(p)} added`:''}</span></div>`;
-  const added=p=>p.open.filter(s=>S.picked.has(s.slot_key)).length;
+  const added=p=>p.open.filter(s=>hasLine(s.slot_key)).length;
   let html='';
   const category=shown.filter(p=>isCategoryPage(p.page));
-  const platform=shown.filter(p=>!isCategoryPage(p.page));
+  const platform=shown.filter(p=>!isCategoryPage(p.page)&&p.page!==SLAB_PAGE);
   const group=(label,pages)=>pages.length?`<div class="page-group-lbl">${label}</div><div class="pill-group">${pages.map(pill).join('')}</div>`:'';
   // Lead with the group that fits the sponsorship type.
-  const groups=[group('Category pages for your Comcats',category),group('Platform pages',platform)];
-  html=(S.type==='platform'?groups.reverse():groups).join('');
+  const groups=[group(S.comcats.length?'Category pages for your Comcats':'Confirmed category pages',category),group('Platform pages',platform)];
+  html=(S.type==='platform'?groups.reverse():groups).join('')+group('Category pages, category to be confirmed',shown.filter(p=>p.page===SLAB_PAGE));
   if(!query||'logo integration'.includes(query)) html+=`<div class="page-group-lbl">Event assets (filled in by hand)</div><div class="pill-group"><div class="pill${S.pages.has(LOGO_KEY)?' on':''}" data-page="${LOGO_KEY}">Logo integration${logoOn()?'<span class="pill-count">added</span>':''}</div></div>`;
   if(closedPages.length) html+=`<div class="page-group-lbl">Nothing open to book</div><div class="pill-group">${closedPages.map(p=>`<div class="pill off" title="Every slot is fully booked or has no forecast">${escapeHtml(pageLabel(p.page))}</div>`).join('')}</div>`;
   $('pagePicker').innerHTML=html||'<div class="empty">No pages for this setup.</div>';
-  $('pageHiddenNote').textContent='One page opens at a time; slots you add stay in Added slots when you switch pages. The number on each page is how many slots are open to book. Category pages are limited to the Comcats chosen in setup. Greyed-out pages have nothing open for these dates.';
+  $('pageHiddenNote').textContent='One page opens at a time; slots you add stay in Added slots when you switch pages. The number on each page is how many slots are open to book. '+(slabOn()?'On a platform-led plan the category is not known yet, so category pages are planned as Slab A placeholders.':'Category pages are limited to the Comcats chosen in setup.')+' Greyed-out pages have nothing open for these dates.';
 }
 $('pagePicker').addEventListener('click',e=>{
   const page=e.target.closest('.pill')?.dataset.page;
@@ -413,9 +478,19 @@ const LOGO_KEY='__logo__';
 const LOGO_SLOT={slot_key:LOGO_KEY,slot_code:'',slot_name:'Logo integration across event placements',page:'Event placements',
   category:'',zone:'',dimension:'',marketplace:'core',pricing_model:'CPM',cpd_rate:0,manual:true};
 const logoOn=()=>S.logo.daily>0;
+// Logo integration can run on several date ranges: one line per key in S.logoKeys, all at
+// the same daily impressions and CPM, each on its own dates.
+const logoLine=key=>({...LOGO_SLOT,slot_key:key,cpm_rate:S.logo.cpm});
+function addLogoLine(){
+  let n=2;
+  while(S.logoKeys.includes(LOGO_KEY+'#'+n)) n++;
+  S.logoKeys.push(LOGO_KEY+'#'+n);
+  return LOGO_KEY+'#'+n;
+}
+function clearLogo(){S.logoKeys.forEach(key=>S.dates.delete(key));S.logoKeys=[LOGO_KEY];S.logo={daily:0,cpm:0};}
 const daysBetween=(from,to)=>Math.round((new Date(to)-new Date(from))/86400000);
 function logoTotals(){
-  const days=win(LOGO_SLOT).days;
+  const days=S.logoKeys.reduce((sum,key)=>sum+win(logoLine(key)).days,0);
   const impressions=S.logo.daily*days;
   return `${num(S.logo.daily)} a day × ${days} day${days===1?'':'s'} = <strong>${num(impressions)}</strong> impressions · <strong>$${num(impressions/1000*S.logo.cpm)}</strong> at rate`;
 }
@@ -443,13 +518,14 @@ function renderPageBlocks(){
   $('slotsHeading').style.display=stats.length?'block':'none';
   $('pageBlocks').innerHTML=stats.map(p=>{
     const slots=[...p.open].sort((a,b)=>b.available_views-a.available_views);
-    const pickedCount=slots.filter(s=>S.picked.has(s.slot_key)).length;
+    const pickedCount=slots.filter(s=>hasLine(s.slot_key)).length;
     const closed=[...p.closed].sort((a,b)=>b.forecast_views-a.forecast_views);
     return `<div class="card" data-block="${escapeHtml(p.page)}">
       <div class="page-head">
         <div>
           <div class="card-hd">${escapeHtml(pageLabel(p.page))} <span class="country-chip" style="margin-left:6px">${p.marketplace}</span></div>
           <div class="brand-helper" style="margin-top:2px">${pickedCount} of ${slots.length} open slots selected${closed.length?` · ${closed.length} not bookable`:''}</div>
+          ${p.page===SLAB_PAGE?'<div class="brand-helper" style="margin-top:6px;max-width:760px">The category is not known yet, so these are placeholders, not slots. The placements are those of the rate card. Each line is one slot, priced at the Slab A rate, which is the same on every Slab A page, and carries the median forecast of the slots of that placement on the Slab A pages. Nothing is held: availability is checked when the category is confirmed in Added slots.</div>':''}
         </div>
         <div style="display:flex;gap:8px">
           <button class="btn" data-all="1" style="font-size:12px;padding:6px 12px">Select all</button>
@@ -459,17 +535,17 @@ function renderPageBlocks(){
       <div class="tbl-container"><table class="slot-table">
         <thead><tr><th style="width:34px"></th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th class="num">Forecast capacity</th><th class="num">Already booked</th><th class="num">Availability</th></tr></thead>
         <tbody>${slots.map(s=>{
-          const on=S.picked.has(s.slot_key);
+          const on=hasLine(s.slot_key);
           const w=win(s);
           const freePct=Math.max(0,Math.min(100,Math.round(s.available_views/s.forecast_views*100)));
           return `<tr class="${on?'picked':''}" data-slot="${escapeHtml(s.slot_key)}" style="cursor:pointer">
             <td><input type="checkbox" ${on?'checked':''} aria-label="Select ${escapeHtml(s.slot_name)}"/></td>
-            <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
+            <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${s.placeholder?'No slot code until the category is confirmed':escapeHtml(s.slot_code)}</div></td>
             <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
             <td class="num">${rateText(s)}</td>
-            <td class="num">${num(w.forecast)}</td>
+            <td class="num">${num(w.forecast)}${s.placeholder?`<div class="slot-meta">${slabRange(w)}</div>`:''}</td>
             <td class="num">${isCpd(s)?'–':num(w.booked)}</td>
-            <td class="num">${isCpd(s)?cpdBadge(w):`<strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div>`}</td>
+            <td class="num">${s.placeholder?`<span class="badge ${w.free===w.count?'b-cpd':'b-warn'}">${w.free} of ${w.count} slots free</span><div class="slot-meta">on every day</div>`:isCpd(s)?cpdBadge(w):`<strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div>`}</td>
           </tr>`;
         }).join('')}${closed.map(s=>`<tr class="closed">
             <td><input type="checkbox" disabled aria-label="${escapeHtml(s.slot_name)} cannot be booked"/></td>
@@ -502,13 +578,21 @@ function win(slot){
   if(slot.manual) return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,forecast:0,booked:0,available:0};
   return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,
     forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views),
-    bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[],cpmRate:slot.cpm_rate,cpdRate:slot.cpd_rate};
+    bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[],cpmRate:slot.cpm_rate,cpdRate:slot.cpd_rate,
+    low:slot.low,high:slot.high,count:slot.count,pages:slot.pages,free:slot.free};
 }
 async function loadSlotWindow(slot,from,to){
   const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({country:S.country,marketplace:'both',start_date:from,end_date:to,slot_code:slot.slot_code})});
+    body:JSON.stringify({country:S.country,marketplace:'both',start_date:from,end_date:to,...(slot.placeholder?{}:{slot_code:slot.slot_code})})});
   const data=await res.json();
   if(!res.ok) throw new Error(data?.detail?.message||data?.detail||'HTTP '+res.status);
+  if(slot.placeholder){
+    // A placeholder on its own dates: the Slab A median and rate for exactly those dates.
+    const ph=slabSlots(data.slots).find(p=>p.placeholder===slot.placeholder);
+    if(!ph) throw new Error('no Slab A forecast came back for it');
+    return {from,to,days:data.days,forecast:ph.forecast_views,booked:0,available:ph.available_views,bookedDays:0,bookedDates:[],
+      cpmRate:0,cpdRate:ph.cpd_rate,low:ph.low,high:ph.high,count:ph.count,pages:ph.pages,free:ph.free};
+  }
   const live=data.slots[0];
   if(!live) throw new Error('no availability came back for it');
   return {from,to,days:data.days,forecast:live.forecast_views,booked:live.booked_views,
@@ -517,10 +601,35 @@ async function loadSlotWindow(slot,from,to){
     // The rate card is by date, so a slot on its own dates carries the rate for those dates.
     cpmRate:live.cpm_rate,cpdRate:live.cpd_rate};
 }
+// A slot can be added more than once, each time on its own dates (5 to 10 and 20 to 25 of
+// the same month). Every added line has a key: the slot key for the first, slotKey#2,
+// slotKey#3... for repeats. Impressions and dates are kept per line key.
+const baseKey=key=>String(key).split('#')[0];
+function lineSlot(key){
+  const base=S.slots.find(s=>s.slot_key===baseKey(key));
+  return !base||key===base.slot_key?base:{...base,slot_key:key};
+}
+const slotLines=slotKey=>[...S.picked].filter(key=>baseKey(key)===slotKey);
+const hasLine=slotKey=>slotLines(slotKey).length>0;
+function nextLineKey(slotKey){
+  if(!S.picked.has(slotKey)) return slotKey;
+  let n=2;
+  while(S.picked.has(slotKey+'#'+n)) n++;
+  return slotKey+'#'+n;
+}
+// Lines of one slot must not share a day. A line runs from 09:00 on its start date to
+// 08:59 on its end date, so one ending on the 10th and one starting on the 10th do not clash.
+function overlapping(lines){
+  const clash=new Set();
+  lines.forEach((a,i)=>lines.slice(i+1).forEach(b=>{
+    if(baseKey(a.slot.slot_key)===baseKey(b.slot.slot_key)&&a.w.from<b.w.to&&b.w.from<a.w.to){clash.add(a.slot.slot_key);clash.add(b.slot.slot_key);}
+  }));
+  return clash;
+}
 function pick(key){
   S.picked.add(key);
   // A CPD buy takes the whole day, so its impressions are the forecast for its dates.
-  const slot=S.slots.find(s=>s.slot_key===key);
+  const slot=lineSlot(key);
   if(slot&&isCpd(slot)&&win(slot).available) S.alloc.set(key,win(slot).available);
 }
 function unpick(key){S.picked.delete(key);S.alloc.delete(key);S.dates.delete(key);if(S.capped===key) S.capped='';}
@@ -538,11 +647,15 @@ $('pageBlocks').addEventListener('click',e=>{
   const page=block.dataset.block;
   const allButton=e.target.closest('[data-all]');
   if(allButton){
-    S.slots.filter(s=>s.page===page&&openToBook(s)).forEach(s=>allButton.dataset.all==='1'?pick(s.slot_key):unpick(s.slot_key));
+    S.slots.filter(s=>s.page===page&&openToBook(s)).forEach(s=>{
+      if(allButton.dataset.all!=='1') slotLines(s.slot_key).forEach(unpick);
+      else if(!hasLine(s.slot_key)) pick(s.slot_key);
+    });
   }else{
     const key=e.target.closest('tr[data-slot]')?.dataset.slot;
     if(!key) return;
-    if(S.picked.has(key)) unpick(key); else pick(key);
+    // Unticking a slot removes every line of it.
+    if(hasLine(key)) slotLines(key).forEach(unpick); else pick(key);
   }
   refresh();
 });
@@ -552,14 +665,14 @@ function onRequiredInput(e){
   if(e.target.id==='logoDaily'||e.target.id==='logoCpm'){
     S.logo.daily=parseInt($('logoDaily').value.replace(/\D/g,''),10)||0;
     S.logo.cpm=Math.max(parseFloat($('logoCpm').value)||0,0);
-    if(!logoOn()) S.dates.delete(LOGO_KEY);
+    if(!logoOn()){S.logoKeys.forEach(key=>S.dates.delete(key));S.logoKeys=[LOGO_KEY];}
     $('logoTotals').innerHTML=logoTotals();
     renderPagePicker();renderAdded();renderSummary();
     return;
   }
   if(!e.target.classList.contains('req-input')) return;
   const key=e.target.closest('tr[data-slot]').dataset.slot;
-  const slot=S.slots.find(s=>s.slot_key===key);
+  const slot=lineSlot(key);
   const limit=win(slot).available;
   let value=parseInt(e.target.value.replace(/\D/g,''),10)||0;
   S.capped=value>limit?key:(S.capped===key?'':S.capped);
@@ -580,7 +693,8 @@ function lineCost(slot,impressions,days){
 const money=v=>'$'+num(v);
 const netFactor=()=>Math.max(1-S.discount/100,0);
 function planLines(){
-  const lines=S.slots.filter(s=>S.picked.has(s.slot_key)).map(picked=>{
+  // Slots in page order, each slot's lines together in the order they were added.
+  const lines=S.slots.flatMap(s=>slotLines(s.slot_key).map(lineSlot)).map(picked=>{
     const impressions=S.alloc.get(picked.slot_key)||0;
     const w=win(picked);
     // Price the line at the rate for its own dates, not the plan window's.
@@ -590,11 +704,13 @@ function planLines(){
     return {slot,impressions,w,gross,net:gross*netFactor()};
   });
   if(logoOn()){
-    const slot={...LOGO_SLOT,cpm_rate:S.logo.cpm};
-    const w=win(slot);
-    const impressions=S.logo.daily*w.days;
-    const gross=impressions/1000*S.logo.cpm;
-    lines.unshift({slot,impressions,w,gross,net:gross*netFactor()});
+    lines.unshift(...S.logoKeys.map(key=>{
+      const slot=logoLine(key);
+      const w=win(slot);
+      const impressions=S.logo.daily*w.days;
+      const gross=impressions/1000*S.logo.cpm;
+      return {slot,impressions,w,gross,net:gross*netFactor()};
+    }));
   }
   return lines;
 }
@@ -603,6 +719,12 @@ function setDiscount(){
   renderAdded();
 }
 
+// The category picker on a placeholder line: the Slab A pages that carry this placement.
+function confirmSelect(s){
+  const days=S.days||1;
+  return `<select data-confirm="${escapeHtml(s.slot_key)}" style="display:block;margin-top:6px;font-size:12px;padding:4px 6px;max-width:260px" aria-label="Confirm the category for ${escapeHtml(s.slot_name)}">
+    <option value="">Confirm category…</option>${s.members.map(m=>`<option value="${escapeHtml(m.slot_key)}"${openToBook(m)?'':' disabled'}>${escapeHtml(pageLabel(m.page))} · ${escapeHtml(slotShort(m))} · ${num(m.forecast_views/days)} a day${m.status==='available'?'':m.status==='partly_booked'?' · booked on some days':' · booked'}</option>`).join('')}</select>`;
+}
 function renderAdded(){
   const lines=planLines();
   if(!lines.length){
@@ -612,19 +734,20 @@ function renderAdded(){
     const gross=lines.reduce((sum,l)=>sum+l.gross,0);
     const net=lines.reduce((sum,l)=>sum+l.net,0);
     const planFrom=$('startDate').value, planTo=$('endDate').value;
+    const clash=overlapping(lines);
     const error=S.dateError?`<div class="hint-bar show" style="margin:0 0 10px;background:var(--red-bg);border-color:rgba(196,53,53,.25);color:var(--red-text)">${escapeHtml(S.dateError)}</div>`:'';
     $('addedSlots').innerHTML=`${error}<div class="tbl-container"><table class="slot-table">
       <thead><tr><th>Page</th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th>From</th><th>To</th><th class="num">Days</th><th class="num">Available impressions</th><th class="num">Final impressions</th><th class="num">% of available</th><th class="num">Gross cost</th><th class="num">Net cost</th><th style="width:34px"></th></tr></thead>
       <tbody>${lines.map(({slot:s,impressions,w,gross,net})=>`<tr data-slot="${escapeHtml(s.slot_key)}">
         <td>${escapeHtml(pageLabel(s.page))}</td>
-        <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div></td>
+        <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div>${s.placeholder?confirmSelect(s):''}<button class="btn" data-repeat-slot="${escapeHtml(s.slot_key)}" title="Add this slot again on other dates" style="display:block;margin-top:6px;padding:2px 8px;font-size:11px">+ Other dates</button>${clash.has(s.slot_key)?'<div class="cap-note">Dates overlap another line of this slot</div>':''}</td>
         <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
-        <td class="num">${s.manual?(s.cpm_rate?`$${num(s.cpm_rate)} CPM`:'<span class="badge b-warn">Enter CPM</span>'):rateText(s)}</td>
+        <td class="num">${s.manual?(s.cpm_rate?`$${Number(s.cpm_rate).toLocaleString('en-US',{maximumFractionDigits:2})} CPM`:'<span class="badge b-warn">Enter CPM</span>'):rateText(s)}</td>
         <td><input class="date-input" type="date" data-date="from" value="${w.from}" min="${planFrom}" max="${planTo}" aria-label="Start date for ${escapeHtml(s.slot_name)}"/></td>
         <td><input class="date-input" type="date" data-date="to" value="${w.to}" min="${planFrom}" max="${planTo}" aria-label="End date for ${escapeHtml(s.slot_name)}"/></td>
         <td class="num">${w.days}</td>
         <td class="num">${s.manual||isCpd(s)?'–':num(w.available)}</td>
-        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:isCpd(s)?(impressions?`<strong>${num(impressions)}</strong><div class="slot-meta">forecast for these days</div>`:cpdBadge(w)):`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
+        <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:isCpd(s)?(impressions?`<strong>${num(impressions)}</strong><div class="slot-meta">${s.placeholder?'Slab A median for these days':'forecast for these days'}</div>`:cpdBadge(w)):`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
         <td class="num">${impressions&&w.available&&!isCpd(s)?Math.round(impressions/w.available*100)+'%':'–'}</td>
         <td class="num">${impressions?money(gross):'–'}</td>
         <td class="num">${impressions?money(net):'–'}</td>
@@ -635,7 +758,8 @@ function renderAdded(){
   }
   const taken=lines.filter(l=>!l.impressions&&isCpd(l.slot));
   const missing=lines.filter(l=>!l.impressions&&!isCpd(l.slot)).length;
-  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':taken.length?`${taken.map(l=>l.slot.slot_name).join(', ')}: already booked on some of ${taken.length===1?'its':'their'} days. Move ${taken.length===1?'it':'them'} onto free days or remove ${taken.length===1?'it':'them'}.`:missing?`${missing} added slot${missing===1?' has':'s have'} no impressions yet (marked in red). Fill ${missing===1?'it':'them'} in to create the plan.`:'';
+  const clashing=[...new Set(lines.filter(l=>overlapping(lines).has(l.slot.slot_key)).map(l=>l.slot.slot_name))];
+  const note=!lines.length?'Add at least one slot to create the plan.':(logoOn()&&!S.logo.cpm)?'Logo integration needs a CPM.':clashing.length?`${clashing.join(', ')}: added more than once on overlapping dates. Change the dates so the lines do not share a day, or remove one.`:taken.length?`${taken.map(l=>l.slot.slot_name).join(', ')}: already booked on some of ${taken.length===1?'its':'their'} days. Move ${taken.length===1?'it':'them'} onto free days or remove ${taken.length===1?'it':'them'}.`:missing?`${missing} added slot${missing===1?' has':'s have'} no impressions yet (marked in red). Fill ${missing===1?'it':'them'} in to create the plan.`:'';
   $('createNote').textContent=note;
   $('createNote').classList.toggle('show',Boolean(note));
   $('createBtn').disabled=Boolean(note);
@@ -643,10 +767,46 @@ function renderAdded(){
   $('createBtn').style.cursor=note?'not-allowed':'pointer';
 }
 $('addedSlots').addEventListener('click',e=>{
+  const repeat=e.target.closest('[data-repeat-slot]')?.dataset.repeatSlot;
+  if(repeat){
+    // A new line of the same slot. It starts on the plan dates, so it is flagged as
+    // overlapping until its dates are moved.
+    if(baseKey(repeat)===LOGO_KEY) addLogoLine();
+    else pick(nextLineKey(baseKey(repeat)));
+    refresh();
+    return;
+  }
   const key=e.target.closest('[data-remove-slot]')?.dataset.removeSlot;
   if(!key) return;
-  if(key===LOGO_KEY){S.logo={daily:0,cpm:0};S.dates.delete(LOGO_KEY);}
+  if(baseKey(key)===LOGO_KEY){
+    // Removing the last logo line switches logo integration off.
+    if(S.logoKeys.length>1){S.logoKeys=S.logoKeys.filter(k=>k!==key);S.dates.delete(key);}
+    else clearLogo();
+  }
   else unpick(key);
+  refresh();
+});
+// Confirming the category swaps a placeholder for that page's real slot, on the same dates.
+// From then on it is an ordinary slot: real forecast, real bookings, real slot code.
+$('addedSlots').addEventListener('change',async e=>{
+  const placeholderKey=e.target.dataset.confirm;
+  if(!placeholderKey||!e.target.value) return;
+  const real=S.slots.find(s=>s.slot_key===e.target.value);
+  if(!real) return;
+  const own=S.dates.get(placeholderKey);
+  S.dateError='';
+  const realKey=nextLineKey(real.slot_key);
+  if(own){
+    try{S.dates.set(realKey,await loadSlotWindow(real,own.from,own.to));}
+    catch(error){
+      S.dateError=`Could not load availability for ${real.slot_name} on ${own.from} to ${own.to}: ${error.message||error}. The category was not confirmed.`;
+      refresh();
+      return;
+    }
+  }
+  unpick(placeholderKey);
+  S.confirmed.add(pageKey(real.page));
+  pick(realKey);
   refresh();
 });
 // A slot's own dates: kept inside the plan window, end after start. Changing them re-reads
@@ -656,7 +816,7 @@ $('addedSlots').addEventListener('change',async e=>{
   if(!which) return;
   const row=e.target.closest('tr[data-slot]');
   const key=row.dataset.slot;
-  const slot=key===LOGO_KEY?LOGO_SLOT:S.slots.find(s=>s.slot_key===key);
+  const slot=baseKey(key)===LOGO_KEY?logoLine(key):lineSlot(key);
   const planFrom=$('startDate').value, planTo=$('endDate').value;
   let {from,to}=win(slot);
   if(which==='from') from=e.target.value||from; else to=e.target.value||to;
@@ -739,7 +899,7 @@ function planModel(){
     const rate=cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate);
     return [w.from,w.to,S.country.toUpperCase(),s.marketplace.toUpperCase(),pageLabel(s.page),s.category||'',s.dimension||'',
       s.slot_name,s.slot_code,w.days,isCpd(s)?'CPD':'CPM',n2(rate),n2(rate*factor),impressions,
-      Math.round(gross),Math.round(net),Math.round(net*fx),PHASE,brand,s.manual?'Logo integration: impressions and CPM entered by hand':''];
+      Math.round(gross),Math.round(net),Math.round(net*fx),PHASE,brand,lineNote(s)];
   };
   const sumCols=['Est. views','Gross $','Net $','Net '+cur].map(label=>columns.findIndex(c=>c.label===label));
   const rows=lines.map(cells);
@@ -754,12 +914,12 @@ function planModel(){
   const type=S.type==='platform'?'Platform-led':'Category-led';
   return {
     filename:`${brand||'sponsorship'}_${event}_${tier}`.trim().replace(/[^A-Za-z0-9]+/g,'_'),
-    title:`${brand} — ${event} sponsorship plan`,
+    title:`${brand?brand+' — ':''}${event} sponsorship plan`,
     subtitle:`${tier} · ${type} · ${S.days}-day activation across ${lines.length} placement${lines.length===1?'':'s'} · ${from} to ${to}`,
     currency:cur,
     meta:[
       ['Plan type','Sponsorship ('+type+')'],['Event',event],['Tier',tier],['Country',S.country.toUpperCase()],
-      ['Marketplace',S.marketplace.toUpperCase()],['Comcat',comcats],['Flight',`${from} to ${to}`],['Duration',S.days+' days'],['Discount',disc+'%']
+      ['Marketplace',S.marketplace.toUpperCase()],['Comcat',comcats||'To be confirmed'],['Flight',`${from} to ${to}`],['Duration',S.days+' days'],['Discount',disc+'%']
     ],
     metrics:[
       ['Gross value',grossTotal,'usd','Rate card, before discount'],
@@ -777,6 +937,7 @@ function planModel(){
     footnote:`Gross value ${money(grossTotal)} at rate card · ${disc}% discount applied · ${money(total)} net · ${cur} values estimated at the current FX rate. `
       +`CPD placements are priced per day, not per impression; their views are the slot's forecast for its days. `
       +`Impressions are forecasts, not guarantees.`
+      +(lines.some(l=>l.slot.placeholder)?` Lines marked "category to be confirmed" are placeholders: Slab A rate and the median forecast of the Slab A category pages, with no slot held until the category is chosen.`:'')
   };
 }
 const isNum=type=>type!=='text';
@@ -830,7 +991,7 @@ async function savePlan(){
       return {from:w.from,to:w.to,page:s.page,category:s.category||'',zone:s.zone||'',dimension:s.dimension||'',
         marketplace:s.marketplace,slot_code:s.slot_code,slot_name:s.slot_name,buy_type:cpd?'CPD':'CPM',
         rate:cpd?s.cpd_rate:(s.cpm_rate||s.cpd_rate),impressions,available_views:w.available,
-        note:s.manual?'Logo integration: impressions and CPM entered by hand':''};
+        note:lineNote(s)};
     })
   };
   btn.disabled=true;btn.textContent='Saving…';
@@ -882,27 +1043,46 @@ async function loadPlanFromUrl(){
   }
   const req=saved.request;
   setType(req.sponsorship_type);
-  S.brands=[...req.brands];renderBrandChips();
+  S.brands=[...(req.brands||[])];renderBrandChips();
   setCountry(String(req.country).toLowerCase());
   setMarketplace(req.marketplace||'both');
-  S.comcats=[...(req.comcats||[])];renderComcats();
+  S.comcats=req.sponsorship_type==='category'?[...(req.comcats||[])]:[];renderComcats();
   $('eventName').value=req.event;$('tierName').value=req.tier;
   $('startDate').value=req.start_date;$('endDate').value=req.end_date;
   S.discount=Number(req.discount_pct)||0;$('discountPct').value=S.discount;
-  S.picked.clear();S.pages.clear();S.logo={daily:0,cpm:0};
+  S.picked.clear();S.pages.clear();clearLogo();
+  let logoSeen=0;
   await goSlots();
   if(!S.loadedFor) return;  // availability failed to load; the warning is already showing
   const changed=[];
   for(const line of req.lines){
     const ownDates=line.from!==req.start_date||line.to!==req.end_date;
+    if(!line.slot_code&&line.page===SLAB_PAGE){
+      // A placeholder line: comes back with today's Slab A median and rate for its dates.
+      const ph=S.slots.find(s=>s.placeholder&&s.slot_name===line.slot_name);
+      if(!ph){changed.push(line.slot_name+' could not be rebuilt and was left out');continue;}
+      const phKey=nextLineKey(ph.slot_key);
+      if(ownDates){
+        try{S.dates.set(phKey,await loadSlotWindow(ph,line.from,line.to));}
+        catch(error){changed.push(line.slot_name+' was put back on the plan dates (its own dates could not be loaded)');}
+      }
+      pick(phKey);
+      continue;
+    }
     if(!line.slot_code){
       // The hand-filled logo line: daily impressions are the saved total over its days.
       const days=daysBetween(line.from,line.to);
-      S.logo={daily:Math.round(line.impressions/days),cpm:Number(line.rate)||0};
-      if(ownDates) S.dates.set(LOGO_KEY,{from:line.from,to:line.to,days,forecast:0,booked:0,available:0});
+      // Saved on several date ranges, it comes back as several lines at the first line's figures.
+      const logoKey=logoSeen++?addLogoLine():LOGO_KEY;
+      if(logoKey===LOGO_KEY) S.logo={daily:Math.round(line.impressions/days),cpm:Number(line.rate)||0};
+      if(ownDates) S.dates.set(logoKey,{from:line.from,to:line.to,days,forecast:0,booked:0,available:0});
       continue;
     }
-    const slot=S.slots.find(s=>s.slot_code===line.slot_code);
+    const found=S.slots.find(s=>s.slot_code===line.slot_code);
+    // The same slot saved on several date ranges comes back as several lines.
+    const slot=found&&lineSlot(nextLineKey(found.slot_key));
+    // A category slot on a plan with no Comcat was confirmed from a placeholder: keep its page open.
+    if(slot&&!pageAllowed(slot.page)) S.confirmed.add(pageKey(slot.page));
     if(!slot||!openToBook(slot)){changed.push(line.slot_name+' is no longer open to book and was left out');continue;}
     if(ownDates){
       try{S.dates.set(slot.slot_key,await loadSlotWindow(slot,line.from,line.to));}
