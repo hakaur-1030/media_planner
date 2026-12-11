@@ -6,6 +6,15 @@
 <title>Noon Ads — Sponsorship Plan</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet"/>
 <link href="/static/planner_base.css?v=5" rel="stylesheet"/>
+<style>
+/* Added slots: rows are tall (category picker, repeat button), so every cell sits on the first line. */
+.added-table td{vertical-align:top;padding-top:14px}
+.added-table td:first-child,.added-table td.num,.added-table .slot-meta{white-space:nowrap}
+.added-table .date-input{margin-top:-7px}
+.added-table .line-tools{display:flex;gap:6px;align-items:center;margin-top:6px}
+.added-table .line-tools select{font-size:12px;padding:3px 6px;max-width:210px}
+.added-table .line-tools .btn{padding:3px 9px;font-size:11px;white-space:nowrap}
+</style>
 </head>
 <body>
 <div class="shell">
@@ -396,7 +405,10 @@ function slabSlots(slots){
       page:SLAB_PAGE,category:'Slab A',zone:'',dimension:members[0].dimension||'',marketplace:'core',pricing_model:'CPD',
       cpm_rate:0,cpd_rate:rate,forecast_views:median,booked_views:0,available_views:median,cpd_booked_days:0,cpd_booked_dates:[],
       status:'available',placeholder:suffix,members,low:forecasts[forecasts.length-1],high:forecasts[0],
-      count:members.length,pages:new Set(members.map(s=>pageKey(s.page))).size,free:members.filter(s=>s.status==='available').length};
+      count:members.length,pages:new Set(members.map(s=>pageKey(s.page))).size,free:members.filter(s=>s.status==='available').length,
+      // The slots of this placement that already carry a booking on some day of the dates.
+      taken:members.filter(s=>s.status!=='available').map(s=>({page:s.page,days:s.cpd_booked_days||0}))
+        .sort((a,b)=>b.days-a.days||a.page.localeCompare(b.page))};
   }).filter(Boolean);
 }
 const withSlab=slots=>{const real=slots.filter(s=>!s.placeholder);return slabOn()?[...real,...slabSlots(real)]:real;};
@@ -544,7 +556,7 @@ function renderPageBlocks(){
             <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
             <td class="num">${rateText(s)}</td>
             <td class="num">${num(w.forecast)}${s.placeholder?`<div class="slot-meta">${slabRange(w)}</div>`:''}</td>
-            <td class="num">${isCpd(s)?'–':num(w.booked)}</td>
+            <td class="num">${bookedCell(s,w)}</td>
             <td class="num">${s.placeholder?`<span class="badge ${w.free===w.count?'b-cpd':'b-warn'}">${w.free} of ${w.count} slots free</span><div class="slot-meta">on every day</div>`:isCpd(s)?cpdBadge(w):`<strong>${num(w.available)}</strong><div class="avail-bar" title="${freePct}% of capacity still available"><div style="width:${freePct}%"></div></div>`}</td>
           </tr>`;
         }).join('')}${closed.map(s=>`<tr class="closed">
@@ -569,6 +581,31 @@ function renderPageBlocks(){
 const isCpd=slot=>/^(cpd|cpt)$/i.test(String(slot.pricing_model||'').trim());
 // Partly booked CPD slots can still be added, then moved onto their free days in Added slots.
 const openToBook=slot=>slot.status==='available'||slot.status==='partly_booked';
+// What is already sold. CPM: booked impressions. CPD: booked days. A placeholder: how many of
+// its placement's slots carry a booking on these dates, and on which pages.
+function bookedCell(s,w){
+  if(!isCpd(s)) return num(w.booked);
+  if(s.placeholder){
+    const taken=w.taken||[];
+    if(!taken.length) return '–';
+    // One entry per page; a page can have more than one slot of the placement booked.
+    const byPage=new Map();
+    taken.forEach(t=>{const p=byPage.get(t.page)||{slots:0,days:0};p.slots++;p.days=Math.max(p.days,t.days);byPage.set(t.page,p);});
+    const each=([page,p])=>`${pageLabel(page)}${p.slots>1?` (${p.slots} slots)`:''} ${p.days} of ${w.days} day${w.days===1?'':'s'}`;
+    const pages=[...byPage];
+    return `<strong>${taken.length} of ${w.count} slots</strong><div class="slot-meta" title="${escapeHtml(pages.map(each).join(', '))}">${escapeHtml(pages.slice(0,3).map(each).join(', '))}${pages.length>3?` +${pages.length-3} more pages`:''}</div>`;
+  }
+  return w.bookedDays?`<strong>${w.bookedDays} of ${w.days} day${w.days===1?'':'s'}</strong>`:'–';
+}
+// What can still be bought on the line's dates. CPM: free impressions. CPD: the forecast when
+// every day is free, nothing when a day is taken. A placeholder holds no slot, so it shows how
+// many of its placement's slots are free on those dates.
+function availableCell(s,w){
+  if(s.manual) return '–';
+  if(s.placeholder) return `<strong>${w.free} of ${w.count} slots free</strong><div class="slot-meta">${w.count-w.free?`${w.count-w.free} booked on these dates`:'none booked on these dates'}</div>`;
+  if(!isCpd(s)) return num(w.available);
+  return `<strong>${num(w.available)}</strong>${w.bookedDays?`<div class="slot-meta">booked ${w.bookedDays} of ${w.days} day${w.days===1?'':'s'}</div>`:''}`;
+}
 function cpdBadge(w){
   if(!w.bookedDays) return '<span class="badge b-cpd">Available</span>';
   const dates=w.bookedDates.slice(0,4).map(d=>d.slice(5)).join(', ')+(w.bookedDates.length>4?` +${w.bookedDates.length-4} more`:'');
@@ -579,7 +616,7 @@ function win(slot){
   return S.dates.get(slot.slot_key)||{from:$('startDate').value,to:$('endDate').value,days:S.days,
     forecast:slot.forecast_views,booked:slot.booked_views,available:Math.floor(slot.available_views),
     bookedDays:slot.cpd_booked_days||0,bookedDates:slot.cpd_booked_dates||[],cpmRate:slot.cpm_rate,cpdRate:slot.cpd_rate,
-    low:slot.low,high:slot.high,count:slot.count,pages:slot.pages,free:slot.free};
+    low:slot.low,high:slot.high,count:slot.count,pages:slot.pages,free:slot.free,taken:slot.taken};
 }
 async function loadSlotWindow(slot,from,to){
   const res=await fetch('/api/sponsorship/inventory',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -591,7 +628,7 @@ async function loadSlotWindow(slot,from,to){
     const ph=slabSlots(data.slots).find(p=>p.placeholder===slot.placeholder);
     if(!ph) throw new Error('no Slab A forecast came back for it');
     return {from,to,days:data.days,forecast:ph.forecast_views,booked:0,available:ph.available_views,bookedDays:0,bookedDates:[],
-      cpmRate:0,cpdRate:ph.cpd_rate,low:ph.low,high:ph.high,count:ph.count,pages:ph.pages,free:ph.free};
+      cpmRate:0,cpdRate:ph.cpd_rate,low:ph.low,high:ph.high,count:ph.count,pages:ph.pages,free:ph.free,taken:ph.taken};
   }
   const live=data.slots[0];
   if(!live) throw new Error('no availability came back for it');
@@ -722,7 +759,7 @@ function setDiscount(){
 // The category picker on a placeholder line: the Slab A pages that carry this placement.
 function confirmSelect(s){
   const days=S.days||1;
-  return `<select data-confirm="${escapeHtml(s.slot_key)}" style="display:block;margin-top:6px;font-size:12px;padding:4px 6px;max-width:260px" aria-label="Confirm the category for ${escapeHtml(s.slot_name)}">
+  return `<select data-confirm="${escapeHtml(s.slot_key)}" aria-label="Confirm the category for ${escapeHtml(s.slot_name)}">
     <option value="">Confirm category…</option>${s.members.map(m=>`<option value="${escapeHtml(m.slot_key)}"${openToBook(m)?'':' disabled'}>${escapeHtml(pageLabel(m.page))} · ${escapeHtml(slotShort(m))} · ${num(m.forecast_views/days)} a day${m.status==='available'?'':m.status==='partly_booked'?' · booked on some days':' · booked'}</option>`).join('')}</select>`;
 }
 function renderAdded(){
@@ -736,19 +773,19 @@ function renderAdded(){
     const planFrom=$('startDate').value, planTo=$('endDate').value;
     const clash=overlapping(lines);
     const error=S.dateError?`<div class="hint-bar show" style="margin:0 0 10px;background:var(--red-bg);border-color:rgba(196,53,53,.25);color:var(--red-text)">${escapeHtml(S.dateError)}</div>`:'';
-    $('addedSlots').innerHTML=`${error}<div class="tbl-container"><table class="slot-table">
+    $('addedSlots').innerHTML=`${error}<div class="tbl-container"><table class="slot-table added-table">
       <thead><tr><th>Page</th><th>Slot</th><th>Buy type</th><th class="num">Rate card</th><th>From</th><th>To</th><th class="num">Days</th><th class="num">Available impressions</th><th class="num">Final impressions</th><th class="num">% of available</th><th class="num">Gross cost</th><th class="num">Net cost</th><th style="width:34px"></th></tr></thead>
       <tbody>${lines.map(({slot:s,impressions,w,gross,net})=>`<tr data-slot="${escapeHtml(s.slot_key)}">
         <td>${escapeHtml(pageLabel(s.page))}</td>
-        <td>${escapeHtml(s.slot_name)}<div class="slot-meta">${escapeHtml(s.slot_code)}</div>${s.placeholder?confirmSelect(s):''}<button class="btn" data-repeat-slot="${escapeHtml(s.slot_key)}" title="Add this slot again on other dates" style="display:block;margin-top:6px;padding:2px 8px;font-size:11px">+ Other dates</button>${clash.has(s.slot_key)?'<div class="cap-note">Dates overlap another line of this slot</div>':''}</td>
+        <td>${escapeHtml(s.slot_name)}${s.slot_code?`<div class="slot-meta">${escapeHtml(s.slot_code)}</div>`:''}<div class="line-tools">${s.placeholder?confirmSelect(s):''}<button class="btn" data-repeat-slot="${escapeHtml(s.slot_key)}" title="Add this slot again on other dates">+ Other dates</button></div>${clash.has(s.slot_key)?'<div class="cap-note">Dates overlap another line of this slot</div>':''}</td>
         <td><span class="badge ${isCpd(s)?'b-cpd':'b-cpm'}">${isCpd(s)?'CPD':'CPM'}</span></td>
         <td class="num">${s.manual?(s.cpm_rate?`$${Number(s.cpm_rate).toLocaleString('en-US',{maximumFractionDigits:2})} CPM`:'<span class="badge b-warn">Enter CPM</span>'):rateText(s)}</td>
         <td><input class="date-input" type="date" data-date="from" value="${w.from}" min="${planFrom}" max="${planTo}" aria-label="Start date for ${escapeHtml(s.slot_name)}"/></td>
         <td><input class="date-input" type="date" data-date="to" value="${w.to}" min="${planFrom}" max="${planTo}" aria-label="End date for ${escapeHtml(s.slot_name)}"/></td>
         <td class="num">${w.days}</td>
-        <td class="num">${s.manual||isCpd(s)?'–':num(w.available)}</td>
+        <td class="num">${availableCell(s,w)}</td>
         <td class="num">${s.manual?`<strong>${num(impressions)}</strong><div class="slot-meta">${num(S.logo.daily)} a day</div>`:isCpd(s)?(impressions?`<strong>${num(impressions)}</strong><div class="slot-meta">${s.placeholder?'Slab A median for these days':'forecast for these days'}</div>`:cpdBadge(w)):`<input class="req-input${S.capped===s.slot_key?' capped':''}${impressions?'':' missing'}" type="text" inputmode="numeric" placeholder="Enter" value="${impressions||''}" aria-label="Final impressions for ${escapeHtml(s.slot_name)}"/>${S.capped===s.slot_key?'<div class="cap-note">Capped at available</div>':''}`}</td>
-        <td class="num">${impressions&&w.available&&!isCpd(s)?Math.round(impressions/w.available*100)+'%':'–'}</td>
+        <td class="num">${impressions&&w.available&&!s.manual&&!s.placeholder?Math.round(impressions/w.available*100)+'%':'–'}</td>
         <td class="num">${impressions?money(gross):'–'}</td>
         <td class="num">${impressions?money(net):'–'}</td>
         <td><button class="btn" data-remove-slot="${escapeHtml(s.slot_key)}" title="Remove this slot" style="padding:2px 8px;font-size:13px">×</button></td>
